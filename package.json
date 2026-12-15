@@ -1,0 +1,76 @@
+{
+  "name": "table-share",
+  "productName": "Table Share",
+  "version": "1.0.0",
+  "description": "Pull up a chair: share screens, pass files and chat across the table over Tailscale.",
+  "main": "src/main.js",
+  "author": "Table Share",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/johnnylragland-beep/table-share.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev:a": "electron . --profile=a --port=47821 --remote-debugging-port=9301",
+    "dev:b": "electron . --profile=b --port=47822 --remote-debugging-port=9302",
+    "icon": "electron scripts/make-icon.js",
+    "dist": "electron-builder --publish never",
+    "release": "electron-builder --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.tableshare.app",
+    "productName": "Table Share",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "johnnylragland-beep",
+        "repo": "table-share",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Table-Share-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Table Share"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "Network",
+      "artifactName": "Table-Share.${ext}",
+      "executableArgs": [
+        "--no-sandbox"
+      ]
+    }
+  }
+}
