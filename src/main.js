@@ -26,7 +26,7 @@ let win = null;
 let peer = null;
 let settings = {};
 let chat = [];
-let table = [];
+let tables = {}; // partner id -> { items, removed }
 let pendingSource = null;
 let updateInfo = { state: 'idle' };
 
@@ -66,7 +66,12 @@ function loadSettings() {
   if (arg('--port')) settings.port = +arg('--port');
   writeJSON('settings.json', settings);
   chat = readJSON('chat.json', []);
-  table = readJSON('table.json', []);
+  tables = readJSON('tables.json', null);
+  if (!tables || typeof tables !== 'object') {
+    // Before 1.4 there was one shared table; hand it to the next partner who connects.
+    const old = readJSON('table.json', []);
+    tables = Array.isArray(old) && old.length ? { _legacy: { items: old, removed: [] } } : {};
+  }
 }
 
 function toUI(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
@@ -94,11 +99,17 @@ function startPeer() {
     // Whoever dials first teaches the other side the address, so only one
     // person ever has to type anything.
     if (incoming && address && !settings.peer) { settings.peer = address; settings.setupDone = true; writeJSON('settings.json', settings); peer.target = address; }
+    if (p && p.id && settings.lastPeerId !== p.id) { settings.lastPeerId = p.id; writeJSON('settings.json', settings); }
     notify('Table Share', `Connected to ${p.name}`);
     toUI('settings', settings);
   });
   peer.on('disconnected', () => toUI('peer-msg', { type: 'share-stop', local: true }));
-  peer.on('busy', m => toUI('toast', { kind: 'error', text: `${m.name || 'That computer'} is already connected to someone else.` }));
+  let lastBusy = 0; // the dialler retries every few seconds; don't repeat the toast
+  peer.on('busy', m => {
+    if (Date.now() - lastBusy < 120000) return;
+    lastBusy = Date.now();
+    toUI('toast', { kind: 'error', text: `${m.name || 'That computer'} is connected to someone else right now. You'll connect when they're free.` });
+  });
   peer.on('chat', m => {
     chat.push(m); if (chat.length > 500) chat = chat.slice(-500); writeJSON('chat.json', chat);
     toUI('chat', m);
@@ -226,7 +237,7 @@ function fixFirewall() {
 // ---------- IPC ----------
 function setupIPC() {
   ipcMain.handle('init', () => ({
-    settings, state: peer.state(), chat, table, version: app.getVersion(), platform: process.platform,
+    settings, state: peer.state(), chat, tables, version: app.getVersion(), platform: process.platform,
     update: updateInfo, packaged: app.isPackaged, profile: PROFILE,
   }));
   ipcMain.handle('save-settings', (_e, patch) => {
@@ -253,7 +264,18 @@ function setupIPC() {
     return m;
   });
   ipcMain.handle('clear-chat', () => { chat = []; writeJSON('chat.json', chat); });
-  ipcMain.handle('table-save', (_e, items) => { if (Array.isArray(items)) { table = items.slice(0, 500); writeJSON('table.json', table); } });
+  ipcMain.handle('table-save', (_e, key, data) => {
+    if (!key || typeof key !== 'string' || !data) return;
+    if (data.drop) delete tables[key];
+    else tables[key] = { items: (data.items || []).slice(0, 500), removed: (data.removed || []).slice(-1000) };
+    writeJSON('tables.json', tables);
+  });
+  // Where a file they sent us would have landed, if it's still there.
+  ipcMain.handle('guess-path', (_e, name) => {
+    if (!name || /[\\/]/.test(name)) return null;
+    const p = path.join(settings.downloadDir, name);
+    return fs.existsSync(p) ? p : null;
+  });
   ipcMain.handle('send-files', async (_e, paths, opts) => {
     if (!peer.active || !Array.isArray(paths)) return false;
     await peer.sendFiles(paths.filter(p => typeof p === 'string' && p), opts || {});

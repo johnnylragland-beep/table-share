@@ -146,12 +146,14 @@
       if (this.drag && this.drag.id === id) this.drag = null;
       it.el.remove();
       this.items.delete(id);
+      if (!this._loading) this.o.onRemove && this.o.onRemove([id]);
       if (broadcast && this.link.connected) this.o.send && this.o.send({ type: 'table-remove', id });
       this._changed();
     }
 
     clear({ broadcast = true } = {}) {
       this.drag = null;
+      if (!this._loading && this.items.size) this.o.onRemove && this.o.onRemove([...this.items.keys()]);
       for (const it of this.items.values()) it.el.remove();
       this.items.clear();
       if (broadcast && this.link.connected) this.o.send && this.o.send({ type: 'table-clear' });
@@ -171,9 +173,15 @@
     }
 
     load(arr) {
-      this.clear({ broadcast: false });
-      for (const m of arr || []) this.addItem(m, { animate: false });
+      this._loading = true;
+      try {
+        this.clear({ broadcast: false });
+        for (const m of arr || []) this.addItem(m, { animate: false });
+      } finally { this._loading = false; }
     }
+
+    // Host: push every card's position to the partner.
+    syncPositions() { this.onConnected(); }
 
     tidy() {
       if (this.link.connected && !this.link.host) { this.o.send && this.o.send({ type: 'table-tidy' }); return; }

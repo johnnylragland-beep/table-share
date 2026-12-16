@@ -7,6 +7,7 @@ const BLUE = '#5b8cff', AMBER = '#f5a524';
 const S = {
   settings: {}, state: { status: 'idle' }, platform: '', version: '',
   remoteSharing: false, wasConnected: false,
+  tables: {}, tableKey: null, removed: [],
   groups: new Map(),   // gid -> latest merged group info
   unread: 0,
 };
@@ -185,6 +186,7 @@ function syncTableLink() {
 function onState(st) {
   const was = S.state.status;
   S.state = st;
+  if (st.status === 'connected' && peerId()) switchTable(peerId());
   syncTableLink();
   if (st.status === 'connected' && was !== 'connected') {
     Sounds.dice();
@@ -194,6 +196,7 @@ function onState(st) {
     if (shareLink.sharing) shareLink.offer().catch(() => {});
     closeModal('connectModal');
     table.onConnected();
+    sendInventory();
   }
   if (st.status !== 'connected' && was === 'connected') {
     Sounds.leave();
@@ -255,17 +258,71 @@ function colorFor(ownerId) {
   return ownerId === me ? BLUE : AMBER;
 }
 
+// Each partner has their own table: S.tables[partnerId] = { items, removed }.
+// `removed` remembers what was taken off, so syncing doesn't bring it back.
 let saveTimer = null;
+function saveTableNow() {
+  clearTimeout(saveTimer);
+  if (!S.tableKey) return;
+  const data = { items: table.serialize(), removed: S.removed.slice(-1000) };
+  S.tables[S.tableKey] = data;
+  api.invoke('table-save', S.tableKey, data);
+}
+function scheduleTableSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveTableNow, 1000); }
+
+function switchTable(key) {
+  if (key === S.tableKey) return;
+  if (S.tableKey) saveTableNow();
+  let t = key && S.tables[key];
+  if (!t && key && key !== '_legacy' && S.tables._legacy) {
+    t = S.tables._legacy;                       // pre-1.4 table goes to the first partner
+    delete S.tables._legacy;
+    api.invoke('table-save', '_legacy', { drop: true });
+  }
+  S.tableKey = key || null;
+  S.removed = (t && Array.isArray(t.removed)) ? t.removed.slice() : [];
+  S.groups.clear();
+  table.load(t && Array.isArray(t.items) ? t.items : []);
+  if (S.tableKey) saveTableNow();
+}
+
+function sendInventory() {
+  const items = table.serialize().map(m => { const c = { ...m }; delete c.path; return c; });
+  api.invoke('peer-send', { type: 'table-inventory', items, removed: S.removed.slice(-1000) });
+}
+
+// The partner told us what's on their copy of our shared table.
+function mergeInventory(m) {
+  if (!connected() || S.tableKey !== peerId()) return;
+  const removed = new Set(S.removed);
+  for (const id of Array.isArray(m.removed) ? m.removed : []) {
+    if (typeof id !== 'string') continue;
+    if (!removed.has(id)) { removed.add(id); S.removed.push(id); }
+    if (table.items.has(id)) table.removeItem(id, { broadcast: false });
+  }
+  let added = 0;
+  for (const r of Array.isArray(m.items) ? m.items : []) {
+    if (!r || typeof r.id !== 'string' || removed.has(r.id) || table.items.has(r.id)) continue;
+    if (r.state !== 'done') continue;          // an unfinished transfer won't resume
+    const dir = r.dir === 'in' ? 'out' : 'in';
+    const it = { ...r, dir }; delete it.path;
+    table.addItem(it, { animate: true });
+    added++;
+    if (dir === 'in') api.invoke('guess-path', r.name).then(p => { if (p) { table.updateItem(r.id, { path: p }); scheduleTableSave(); } });
+  }
+  if (isHost()) table.syncPositions();
+  scheduleTableSave();
+  if (added) toast(`Synced ${added} item${added > 1 ? 's' : ''} from ${peerName()}'s table`, { timeout: 3000 });
+}
+
 const table = new CoffeeTable($('#tableRoot'), {
   send: msg => api.invoke('peer-send', msg),
   myId: null, // filled in at init
   colorFor,
   onOpen: item => openItem(item),
   onContextMenu: (item, x, y) => showCtx(item, x, y),
-  onChange: () => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => api.invoke('table-save', table.serialize()), 1000);
-  },
+  onChange: scheduleTableSave,
+  onRemove: ids => { for (const id of ids) if (!S.removed.includes(id)) S.removed.push(id); },
 });
 
 function itemMeta(item) { return (item && (item.meta || item)) || {}; }
@@ -486,6 +543,7 @@ function remoteShareBegan() {
 }
 
 function onPeerMsg(m) {
+  if (m.type === 'table-inventory') { mergeInventory(m); return; }
   if (typeof m.type === 'string' && m.type.startsWith('table-')) { table.handleMessage(m); return; }
   switch (m.type) {
     case 'share-start':
@@ -698,7 +756,12 @@ $('#btnUpdate').onclick = () => { if (shareLink.sharing) shareLink.stopShare(); 
   Sounds.setEnabled(d.settings.sounds !== false);
   document.body.classList.add('os-' + d.platform);
   if (d.chat.length) d.chat.forEach(m => addNote(m, { animate: false })); else chatEmpty();
-  table.load(Array.isArray(d.table) ? d.table : []);
+  S.tables = d.tables && typeof d.tables === 'object' ? d.tables : {};
+  {
+    const pid = d.state.status === 'connected' && d.state.peer ? d.state.peer.id : null;
+    const key = pid || d.settings.lastPeerId || (S.tables._legacy ? '_legacy' : null);
+    switchTable(key);
+  }
   try {
     const ws = JSON.parse(localStorage.winState || '{}');
     WINS.forEach(id => $('#' + id).classList.toggle('min', !!ws[id]));
@@ -717,7 +780,7 @@ $('#btnUpdate').onclick = () => { if (shareLink.sharing) shareLink.stopShare(); 
   api.on('toast', t => toast(t.text, { kind: t.kind }));
   api.on('update', onUpdate);
 
-  if (d.state.status === 'connected') table.onConnected();
+  if (d.state.status === 'connected') { table.onConnected(); sendInventory(); }
   if (!d.settings.peer && !d.settings.setupDone) openConnect();
   if (d.platform === 'win32' && d.packaged) renderFirewall(await api.invoke('firewall-status'));
 })();

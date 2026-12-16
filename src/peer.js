@@ -102,13 +102,19 @@ class Peer extends EventEmitter {
 
   // dial=false remembers the partner but waits for the user (or them) to connect.
   setTarget(addr, { dial = true } = {}) {
+    const prev = this.target;
     this.target = addr ? String(addr).trim() : null;
     this.paused = !dial;
-    // Drop a live link to someone else if the user picked a new partner.
-    if (this.active && this.target) {
-      const t = parseAddr(this.target, this.port);
-      const cur = this.active._ts;
-      if (t && cur.outgoing && cur.addr !== t.host) this.active.close();
+    // Drop the live link if the user picked a different computer. (Comparing
+    // the address alone isn't enough: two apps can share an IP, and a link the
+    // other side dialled has no port we could match.)
+    if (this.active && this.target && prev !== this.target) {
+      const old = this.active._ts.hello;
+      // Keep the old partner (who will keep redialling) from slipping back in
+      // before we reach the new one.
+      if (old) this.cooldown = { id: old.id, until: Date.now() + 15000 };
+      this.active._ts.byMe = true;
+      this.active.close(1000, 'switched');
     }
     this._emitState();
     if (dial) this._dial();
@@ -116,7 +122,7 @@ class Peer extends EventEmitter {
 
   leave() {
     this.paused = true;
-    if (this.active) this.active.close(1000, 'left');
+    if (this.active) { this.active._ts.byMe = true; this.active.close(1000, 'left'); }
     this._emitState();
   }
 
@@ -163,7 +169,7 @@ class Peer extends EventEmitter {
   _adopt(ws, outgoing, addr) {
     ws._ts = { outgoing, addr, alive: true, hello: null, since: Date.now(), act: Date.now() };
     ws.on('message', (data, isBinary) => { ws._ts.act = Date.now(); this._onMessage(ws, data, isBinary); });
-    ws.on('close', () => this._onClose(ws));
+    ws.on('close', (_code, reason) => this._onClose(ws, String(reason || '')));
     ws.on('error', () => {});
     ws.on('pong', () => { ws._ts.alive = true; });
     const p = this.getProfile();
@@ -175,6 +181,10 @@ class Peer extends EventEmitter {
     clearTimeout(ws._ts.helloTimer);
     if (h.app !== 'table-share' || !h.id) return ws.close();
     if (h.id === this.id) { ws._ts.self = true; return ws.close(); } // dialled ourselves
+    if (!ws._ts.outgoing && this.cooldown && this.cooldown.id === h.id && Date.now() < this.cooldown.until) {
+      this._sendOn(ws, { type: 'busy', name: this.getProfile().name });
+      return ws.close();
+    }
     ws._ts.hello = h;
     ws._ts.initiator = ws._ts.outgoing ? this.id : h.id;
     const cur = this.active;
@@ -196,10 +206,13 @@ class Peer extends EventEmitter {
     this._emitState();
   }
 
-  _onClose(ws) {
+  _onClose(ws, reason) {
     clearTimeout(ws._ts && ws._ts.helloTimer);
     if (ws !== this.active) return;
     this.active = null;
+    // They disconnected on purpose (or picked someone else): don't redial
+    // them; they can connect again, or we can click Connect.
+    if (!ws._ts.byMe && (reason === 'left' || reason === 'switched')) this.paused = true;
     for (const f of this.incoming.values()) {
       if (f.stream) f.stream.destroy();
       if (f.path) fsp.unlink(f.path).catch(() => {});
