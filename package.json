@@ -1,7 +1,7 @@
 {
   "name": "table-share",
   "productName": "Table Share",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Pull up a chair: share screens, pass files and chat across the table over Tailscale.",
   "main": "src/main.js",
   "author": "Table Share",
