@@ -56,6 +56,7 @@
 
   <main class="room" id="room">
     <div id="tableRoot" class="table-root"></div>
+    <div class="seg table-tabs hidden" id="tableTabs" title="Each computer has its own table"></div>
 
     <div class="table-toolbar" id="tableToolbar">
       <button class="btn sm" id="btnPick" title="Pick files to put on the table">
@@ -90,11 +91,9 @@
         </div>
 
         <div class="viewer hidden" id="viewer">
-          <div class="viewer-frame" id="viewerFrame">
-            <video id="remoteVideo" autoplay playsinline></video>
-            <div class="viewer-wait" id="viewerWait"><div class="spinner"></div><span>Connecting to their screen…</span></div>
-          </div>
+          <div class="viewer-frame" id="viewerFrame"></div>
           <div class="bar">
+            <div class="seg view-tabs hidden" id="viewTabs" title="Switch screens (keys 0–9)"></div>
             <span class="bar-title" id="viewerTitle">Their screen</span>
             <button class="btn sm primary" id="btnShareBack">Share my screen too</button>
             <span class="live hidden" id="viewerLive" title="They can see your screen">LIVE · you're sharing too</span>
@@ -144,6 +143,8 @@
       <div class="drop-sub">Files and folders both work</div>
     </div>
   </div>
+
+  <div class="ctx hidden" id="peerMenu"></div>
 
   <div class="ctx hidden" id="ctxMenu">
     <button data-act="open">Open</button>

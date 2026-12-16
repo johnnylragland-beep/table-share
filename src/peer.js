@@ -1,4 +1,4 @@
-// Peer-to-peer link between two Table Share apps.
+// Peer-to-peer links between Table Share apps (up to MAX_PEERS at once).
 // Each app runs a small HTTP + WebSocket server and also dials the saved
 // partner address, so whichever side can reach the other wins. Chat, file
 // transfer and WebRTC signalling all travel over that one WebSocket.
@@ -64,6 +64,10 @@ async function expandPaths(paths) {
   return out;
 }
 
+const MAX_PEERS = 4;
+const ASK_TIMEOUT_MS = 60000;   // how long a connection request waits for Allow
+const RECONNECT_GRACE_MS = 60000; // a dropped partner reconnecting this soon isn't asked again
+
 class Peer extends EventEmitter {
   constructor({ id, port, version, getProfile, getDownloadDir }) {
     super();
@@ -72,10 +76,14 @@ class Peer extends EventEmitter {
     this.version = version;
     this.getProfile = getProfile;
     this.getDownloadDir = getDownloadDir;
-    this.active = null;
-    this.target = null;
+    this.conns = new Map();     // partner id -> open, accepted socket
+    this.pending = new Map();   // partner id -> incoming socket waiting for Allow/Cancel
+    this.recent = new Map();    // partner id -> when the link dropped
+    this.target = null;         // the address I dial
+    this.targetId = null;       // who answered at that address
     this.paused = false;
-    this.dialing = false;
+    this.dialing = null;        // outgoing socket not yet accepted
+    this.asking = false;        // that socket is waiting for them to click Allow
     this.incoming = new Map();
     this.outgoing = new Map();
     this.groupsIn = new Map();
@@ -90,7 +98,7 @@ class Peer extends EventEmitter {
       if (req.url === '/hello') {
         const p = this.getProfile();
         res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-        res.end(JSON.stringify({ app: 'table-share', id: this.id, name: p.name, avatar: p.avatar, version: this.version, busy: !!this.active }));
+        res.end(JSON.stringify({ app: 'table-share', id: this.id, name: p.name, avatar: p.avatar, version: this.version, busy: this.conns.size >= MAX_PEERS }));
       } else { res.writeHead(404); res.end(); }
     });
     this.wss = new WebSocket.Server({ server: this.http, maxPayload: MAX_PAYLOAD });
@@ -100,69 +108,85 @@ class Peer extends EventEmitter {
     this.timer = setInterval(() => this._tick(), DIAL_EVERY_MS);
   }
 
-  // dial=false remembers the partner but waits for the user (or them) to connect.
+  // dial=false remembers the address but waits for the user (or them) to connect.
   setTarget(addr, { dial = true } = {}) {
-    const prev = this.target;
-    this.target = addr ? String(addr).trim() : null;
-    this.paused = !dial;
-    // Drop the live link if the user picked a different computer. (Comparing
-    // the address alone isn't enough: two apps can share an IP, and a link the
-    // other side dialled has no port we could match.)
-    if (this.active && this.target && prev !== this.target) {
-      const old = this.active._ts.hello;
-      // Keep the old partner (who will keep redialling) from slipping back in
-      // before we reach the new one.
-      if (old) this.cooldown = { id: old.id, until: Date.now() + 15000 };
-      this.active._ts.byMe = true;
-      this.active.close(1000, 'switched');
+    const next = addr ? String(addr).trim() : null;
+    if (next !== this.target) {
+      this.targetId = null;
+      if (this.dialing) { this.dialing._ts.byMe = true; this.dialing.close(); }
     }
+    this.target = next;
+    this.paused = !dial;
     this._emitState();
     if (dial) this._dial();
   }
 
-  leave() {
-    this.paused = true;
-    if (this.active) { this.active._ts.byMe = true; this.active.close(1000, 'left'); }
+  // Disconnect one partner, or everyone when id is omitted.
+  leave(id) {
+    const ids = id ? [id] : [...this.conns.keys()];
+    if (!id || id === this.targetId) this.paused = true;
+    if (!id && this.dialing) { this.dialing._ts.byMe = true; this.dialing.close(); }
+    for (const pid of ids) {
+      const ws = this.conns.get(pid);
+      if (ws) { ws._ts.byMe = true; ws.close(1000, 'left'); }
+    }
     this._emitState();
   }
 
+  // Answer a connection request.
+  answer(id, allow) {
+    const ws = this.pending.get(id);
+    if (!ws) return;
+    this.pending.delete(id);
+    clearTimeout(ws._ts.askTimer);
+    if (!allow) { this._sendOn(ws, { type: 'declined', name: this.getProfile().name }); ws.close(1000, 'declined'); return; }
+    this._sendHello(ws);
+    this._establish(ws);
+  }
+
   state() {
+    const peers = [...this.conns.values()].map(ws => {
+      const h = ws._ts.hello;
+      return { id: h.id, name: h.name, avatar: h.avatar, version: h.version, address: ws._ts.addr };
+    });
+    const targetUp = this.targetId && this.conns.has(this.targetId);
     let status = 'idle';
-    if (this.active) status = 'connected';
+    if (peers.length) status = 'connected';
+    else if (this.asking) status = 'asking';
     else if (this.target && !this.paused) status = 'searching';
-    const ph = this.active && this.active._ts.hello;
     return {
-      status, target: this.target, paused: this.paused, listening: this.listening, port: this.port,
-      peer: ph ? { id: ph.id, name: ph.name, avatar: ph.avatar, version: ph.version, address: this.active._ts.addr } : null,
+      status, peers, target: this.target, targetUp: !!targetUp, asking: this.asking,
+      paused: this.paused, listening: this.listening, port: this.port,
     };
   }
 
   _emitState() { this.emit('state', this.state()); }
 
   _tick() {
-    if (this.active) {
-      const ws = this.active;
+    for (const ws of this.conns.values()) {
       // A busy transfer can delay pongs (the receiver pauses reading while its
       // disk catches up), so only give up when nothing at all has moved.
-      if (!ws._ts.alive && Date.now() - ws._ts.act > 20000) { ws.terminate(); return; }
+      if (!ws._ts.alive && Date.now() - ws._ts.act > 20000) { ws.terminate(); continue; }
       ws._ts.alive = false;
       try { ws.ping(); } catch {}
-    } else this._dial();
+    }
+    this._dial();
   }
 
   _dial() {
-    if (!this.target || this.paused || this.active || this.dialing) return;
+    if (!this.target || this.paused || this.dialing) return;
+    if (this.targetId && this.conns.has(this.targetId)) return;
+    if (this.conns.size >= MAX_PEERS) return;
     const t = parseAddr(this.target, this.port);
     if (!t) return;
     const hostPart = t.host.includes(':') ? `[${t.host}]` : t.host;
-    this.dialing = true;
     let ws;
     try { ws = new WebSocket(`ws://${hostPart}:${t.port}/`, { handshakeTimeout: 3500, maxPayload: MAX_PAYLOAD }); }
-    catch { this.dialing = false; return; }
-    let opened = false;
-    ws.once('open', () => { opened = true; this.dialing = false; this._adopt(ws, true, t.host); });
+    catch { return; }
+    this.dialing = ws;
+    ws.once('open', () => { if (this.dialing === ws) this._adopt(ws, true, t.host); else ws.close(); });
     ws.on('error', () => {});
-    ws.once('close', () => { if (!opened) this.dialing = false; });
+    ws.once('close', () => { if (this.dialing === ws) { this.dialing = null; if (this.asking) { this.asking = false; this._emitState(); } } });
   }
 
   // ---------- connection handling ----------
@@ -172,58 +196,86 @@ class Peer extends EventEmitter {
     ws.on('close', (_code, reason) => this._onClose(ws, String(reason || '')));
     ws.on('error', () => {});
     ws.on('pong', () => { ws._ts.alive = true; });
+    // The side being called answers only once it has decided to let them in.
+    if (outgoing) this._sendHello(ws);
+    ws._ts.helloTimer = setTimeout(() => { if (!ws._ts.hello || (!outgoing && !ws._ts.est && !ws._ts.waiting)) ws.terminate(); }, 8000);
+  }
+
+  _sendHello(ws) {
     const p = this.getProfile();
     this._sendOn(ws, { type: 'hello', app: 'table-share', id: this.id, name: p.name, avatar: p.avatar, version: this.version });
-    ws._ts.helloTimer = setTimeout(() => { if (!ws._ts.hello) ws.terminate(); }, 8000);
   }
 
   _onHello(ws, h) {
+    if (ws._ts.hello) return;
     clearTimeout(ws._ts.helloTimer);
-    if (h.app !== 'table-share' || !h.id) return ws.close();
+    if (h.app !== 'table-share' || !h.id || typeof h.id !== 'string') return ws.close();
     if (h.id === this.id) { ws._ts.self = true; return ws.close(); } // dialled ourselves
-    if (!ws._ts.outgoing && this.cooldown && this.cooldown.id === h.id && Date.now() < this.cooldown.until) {
-      this._sendOn(ws, { type: 'busy', name: this.getProfile().name });
-      return ws.close();
-    }
     ws._ts.hello = h;
+    if (ws._ts.outgoing) {
+      this.targetId = h.id;
+      if (this.dialing === ws) { this.dialing = null; this.asking = false; }
+      return this._establish(ws);
+    }
+    if (this.conns.has(h.id)) { this._sendHello(ws); return this._establish(ws); } // same partner, second socket
+    if (this.conns.size >= MAX_PEERS) { this._sendOn(ws, { type: 'busy', name: this.getProfile().name }); return ws.close(); }
+    const back = this.recent.get(h.id);
+    const known = (back && Date.now() - back < RECONNECT_GRACE_MS) || (h.id === this.targetId && !this.paused);
+    if (known) { this._sendHello(ws); return this._establish(ws); }
+    // Ask the user. Only one request per partner at a time.
+    const prev = this.pending.get(h.id);
+    if (prev) { clearTimeout(prev._ts.askTimer); prev.close(); }
+    ws._ts.waiting = true;
+    this.pending.set(h.id, ws);
+    this._sendOn(ws, { type: 'asking' });
+    ws._ts.askTimer = setTimeout(() => this.answer(h.id, false), ASK_TIMEOUT_MS);
+    this.emit('request', { id: h.id, name: String(h.name || 'Someone'), avatar: h.avatar, address: ws._ts.addr });
+  }
+
+  _establish(ws) {
+    const h = ws._ts.hello;
     ws._ts.initiator = ws._ts.outgoing ? this.id : h.id;
-    const cur = this.active;
+    const cur = this.conns.get(h.id);
     if (cur && cur !== ws) {
-      if (cur._ts.hello.id !== h.id) { this._sendOn(ws, { type: 'busy', name: this.getProfile().name }); return ws.close(); }
       // Same partner on two sockets (both dialled at once, or a stale link).
       const min = this.id < h.id ? this.id : h.id;
       const stale = Date.now() - cur._ts.since > 5000;
       const keepNew = stale || ws._ts.initiator === min;
       if (!keepNew) { ws._ts.replaced = true; return ws.close(); }
       cur._ts.replaced = true; cur.close();
-      this.active = ws;
+      ws._ts.est = true;
+      this.conns.set(h.id, ws);
       this._emitState();
       return;
     }
-    this.active = ws;
-    this.paused = false;
-    this.emit('connected', { peer: this.state().peer, incoming: !ws._ts.outgoing, address: ws._ts.addr });
+    ws._ts.est = true;
+    this.conns.set(h.id, ws);
+    if (h.id === this.targetId) this.paused = false;
+    this.emit('connected', { peer: { id: h.id, name: h.name, avatar: h.avatar }, incoming: !ws._ts.outgoing, address: ws._ts.addr });
     this._emitState();
   }
 
   _onClose(ws, reason) {
     clearTimeout(ws._ts && ws._ts.helloTimer);
-    if (ws !== this.active) return;
-    this.active = null;
-    // They disconnected on purpose (or picked someone else): don't redial
-    // them; they can connect again, or we can click Connect.
-    if (!ws._ts.byMe && (reason === 'left' || reason === 'switched')) this.paused = true;
-    for (const f of this.incoming.values()) {
+    clearTimeout(ws._ts && ws._ts.askTimer);
+    const h = ws._ts && ws._ts.hello;
+    if (h && this.pending.get(h.id) === ws) { this.pending.delete(h.id); this.emit('request-gone', { id: h.id }); return; }
+    if (!h || this.conns.get(h.id) !== ws) return;
+    this.conns.delete(h.id);
+    this.recent.set(h.id, Date.now());
+    // They disconnected on purpose: don't redial them; either side can click Connect.
+    if (!ws._ts.byMe && reason === 'left' && h.id === this.targetId) this.paused = true;
+    if (ws._ts.byMe && reason === 'left') this.recent.delete(h.id); // reconnecting after a Disconnect asks again
+    for (const [fid, f] of this.incoming) {
+      if (f.ws !== ws) continue;
       if (f.stream) f.stream.destroy();
       if (f.path) fsp.unlink(f.path).catch(() => {});
+      this.incoming.delete(fid);
     }
-    this.incoming.clear();
-    this.outgoing.clear();
-    for (const g of this.groupsIn.values()) this.emit('group', { gid: g.gid, dir: 'in', done: g.received, state: 'failed', path: g.path });
-    for (const g of this.groupsOut.values()) { g.aborted = true; this.emit('group', { gid: g.gid, dir: 'out', done: g.sent, state: 'failed', path: g.path }); }
-    this.groupsIn.clear();
-    this.groupsOut.clear();
-    this.emit('disconnected');
+    for (const [fid, o] of this.outgoing) if (o.g.ws === ws) this.outgoing.delete(fid);
+    for (const [gid, g] of this.groupsIn) if (g.ws === ws) { this.groupsIn.delete(gid); this.emit('group', { gid, peer: g.peer, dir: 'in', done: g.received, state: 'failed', path: g.path }); }
+    for (const [gid, g] of this.groupsOut) if (g.ws === ws) { g.aborted = true; this.groupsOut.delete(gid); this.emit('group', { gid, peer: g.peer, dir: 'out', done: g.sent, state: 'failed', path: g.path }); }
+    this.emit('disconnected', { id: h.id, name: h.name });
     this._emitState();
   }
 
@@ -231,18 +283,29 @@ class Peer extends EventEmitter {
     if (isBinary) return this._onChunk(ws, data);
     let msg;
     try { msg = JSON.parse(data.toString()); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'hello') return this._onHello(ws, msg);
-    if (ws !== this.active) { if (msg.type === 'busy') this.emit('busy', msg); return; }
+    if (!ws._ts.est) {
+      if (msg.type === 'busy') this.emit('busy', msg);
+      if (msg.type === 'asking' && ws === this.dialing) {
+        clearTimeout(ws._ts.helloTimer);
+        ws._ts.helloTimer = setTimeout(() => { if (!ws._ts.hello) ws.terminate(); }, ASK_TIMEOUT_MS + 5000);
+        this.asking = true; this._emitState();
+      }
+      if (msg.type === 'declined' && ws === this.dialing) { this.paused = true; this.emit('declined', msg); this._emitState(); }
+      return;
+    }
+    const from = ws._ts.hello.id;
     switch (msg.type) {
       case 'profile':
         Object.assign(ws._ts.hello, { name: msg.name, avatar: msg.avatar });
         return this._emitState();
-      case 'chat': return this.emit('chat', { id: msg.id, text: String(msg.text || ''), ts: msg.ts || Date.now(), mine: false, from: ws._ts.hello.name });
+      case 'chat': return this.emit('chat', { id: msg.id, text: String(msg.text || ''), ts: msg.ts || Date.now(), mine: false, from: ws._ts.hello.name, fromId: from });
       case 'group-start': return this._onGroupStart(ws, msg);
       case 'file-start': return this._onFileStart(ws, msg);
       case 'file-end': return this._onFileEnd(ws, msg);
       case 'file-ack': return this._onFileAck(msg);
-      default: return this.emit('message', msg);
+      default: return this.emit('message', { ...msg, peer: from, fromName: ws._ts.hello.name });
     }
   }
 
@@ -251,7 +314,15 @@ class Peer extends EventEmitter {
     return false;
   }
 
-  sendJSON(obj) { return this._sendOn(this.active, obj); }
+  // to: a partner id, or omitted for everyone.
+  sendJSON(obj, to) {
+    if (to) return this._sendOn(this.conns.get(to), obj);
+    let n = 0;
+    for (const ws of this.conns.values()) if (this._sendOn(ws, obj)) n++;
+    return n > 0;
+  }
+
+  peerName(id) { const ws = this.conns.get(id); return (ws && ws._ts.hello.name) || 'Your partner'; }
 
   sendProfile() { const p = this.getProfile(); this.sendJSON({ type: 'profile', name: p.name, avatar: p.avatar }); }
 
@@ -269,7 +340,7 @@ class Peer extends EventEmitter {
     const now = Date.now();
     if (!force && now - g.last < 150) return;
     g.last = now;
-    this.emit('group', { gid: g.gid, dir, done: dir === 'in' ? g.received : g.sent, state: 'moving', path: g.path });
+    this.emit('group', { gid: g.gid, peer: g.peer, dir, done: dir === 'in' ? g.received : g.sent, state: 'moving', path: g.path });
   }
 
   async _onGroupStart(ws, m) {
@@ -278,7 +349,7 @@ class Peer extends EventEmitter {
       gid: String(m.gid), name: safeRel(m.name).split(path.sep).pop(), isDir: !!m.isDir,
       count: Math.max(0, +m.count || 0), size: Math.max(0, +m.size || 0),
       received: 0, filesDone: 0, last: 0, path: null,
-      owner: { id: p.id, name: p.name, avatar: p.avatar },
+      owner: { id: p.id, name: p.name, avatar: p.avatar }, ws, peer: p.id,
     };
     this.groupsIn.set(g.gid, g);
     g.ready = (async () => {
@@ -288,7 +359,7 @@ class Peer extends EventEmitter {
       }
     })().catch(() => {});
     this.emit('group', {
-      gid: g.gid, dir: 'in', name: g.name, isDir: g.isDir, count: g.count, size: g.size, done: 0,
+      gid: g.gid, peer: g.peer, dir: 'in', name: g.name, isDir: g.isDir, count: g.count, size: g.size, done: 0,
       state: 'waiting', path: null, owner: g.owner, x: m.x, y: m.y, a: m.a,
     });
     await g.ready;
@@ -297,12 +368,12 @@ class Peer extends EventEmitter {
 
   _groupDone(g, dir) {
     if (dir === 'in') this.groupsIn.delete(g.gid); else this.groupsOut.delete(g.gid);
-    this.emit('group', { gid: g.gid, dir, done: g.size, state: 'done', path: g.path, name: g.name, owner: g.owner });
+    this.emit('group', { gid: g.gid, peer: g.peer, dir, done: g.size, state: 'done', path: g.path, name: g.name, owner: g.owner });
   }
 
   async _onFileStart(ws, m) {
     const g = this.groupsIn.get(String(m.gid));
-    const f = { size: +m.size || 0, received: 0, path: null, stream: null, queue: [], ended: false, g };
+    const f = { size: +m.size || 0, received: 0, path: null, stream: null, queue: [], ended: false, g, ws };
     this.incoming.set(m.fid, f);
     try {
       let target;
@@ -318,21 +389,21 @@ class Peer extends EventEmitter {
       await fsp.mkdir(path.dirname(target), { recursive: true });
       f.path = target;
       f.stream = fs.createWriteStream(target);
-      f.stream.on('error', () => { this.incoming.delete(m.fid); if (g) this.emit('group', { gid: g.gid, dir: 'in', state: 'failed', done: g.received, path: g.path }); });
+      f.stream.on('error', () => { this.incoming.delete(m.fid); if (g) this.emit('group', { gid: g.gid, peer: g.peer, dir: 'in', state: 'failed', done: g.received, path: g.path }); });
       for (const c of f.queue) this._writeChunk(ws, f, c);
       f.queue = null;
       if (f.ended) this._finishIncoming(ws, m.fid, f);
     } catch (e) {
       this.incoming.delete(m.fid);
-      if (g) this.emit('group', { gid: g.gid, dir: 'in', state: 'failed', done: g.received, path: g.path });
+      if (g) this.emit('group', { gid: g.gid, peer: g.peer, dir: 'in', state: 'failed', done: g.received, path: g.path });
     }
   }
 
   _onChunk(ws, buf) {
-    if (ws !== this.active || buf.length < 16) return;
+    if (!ws._ts.est || buf.length < 16) return;
     const fid = buf.subarray(0, 16).toString('hex');
     const f = this.incoming.get(fid);
-    if (!f) return;
+    if (!f || f.ws !== ws) return;
     const data = buf.subarray(16);
     if (f.queue) f.queue.push(data); else this._writeChunk(ws, f, data);
   }
@@ -358,7 +429,7 @@ class Peer extends EventEmitter {
 
   _onFileEnd(ws, m) {
     const f = this.incoming.get(m.fid);
-    if (!f) return;
+    if (!f || f.ws !== ws) return;
     if (!f.stream) { f.ended = true; return; }
     this._finishIncoming(ws, m.fid, f);
   }
@@ -381,8 +452,8 @@ class Peer extends EventEmitter {
   }
 
   // paths: absolute paths; opts.positions: [{x,y,a}] one per path (table coords).
-  async sendFiles(paths, opts = {}) {
-    const ws = this.active;
+  async sendFiles(paths, opts = {}, to) {
+    const ws = this.conns.get(to);
     if (!ws) return [];
     const p = this.getProfile();
     const owner = { id: this.id, name: p.name, avatar: p.avatar };
@@ -396,13 +467,13 @@ class Peer extends EventEmitter {
       const g = {
         gid: crypto.randomBytes(8).toString('hex'), name: path.basename(abs), isDir: st.isDirectory(),
         count: files.length, size: files.reduce((a, f) => a + f.size, 0), path: abs, files,
-        sent: 0, acked: 0, last: 0, aborted: false, owner,
+        sent: 0, acked: 0, last: 0, aborted: false, owner, ws, peer: to,
       };
       groups.push(g);
       this.groupsOut.set(g.gid, g);
       const info = { gid: g.gid, name: g.name, isDir: g.isDir, count: g.count, size: g.size, x: pos.x, y: pos.y, a: pos.a };
       this._sendOn(ws, { type: 'group-start', ...info });
-      this.emit('group', { ...info, dir: 'out', done: 0, state: 'waiting', path: abs, owner });
+      this.emit('group', { ...info, peer: to, dir: 'out', done: 0, state: 'waiting', path: abs, owner });
       if (!g.count) this._groupDone(g, 'out');
     }
     this.sendChain = this.sendChain.then(async () => {
@@ -412,8 +483,8 @@ class Peer extends EventEmitter {
   }
 
   async _sendOne(g, file) {
-    const ws = this.active;
-    if (!ws || g.aborted) return;
+    const ws = g.ws;
+    if (!ws._ts.est || ws.readyState !== WebSocket.OPEN || g.aborted) return;
     const fid = crypto.randomBytes(16).toString('hex');
     this.outgoing.set(fid, { g });
     const idBuf = Buffer.from(fid, 'hex');
@@ -424,7 +495,7 @@ class Peer extends EventEmitter {
       const stream = fs.createReadStream(file.abs, { highWaterMark: CHUNK });
       for await (const chunk of stream) {
         if (err) throw err;
-        if (g.aborted || ws !== this.active) { stream.destroy(); return; }
+        if (g.aborted || ws.readyState !== WebSocket.OPEN) { stream.destroy(); return; }
         ws.send(Buffer.concat([idBuf, chunk]), { binary: true }, sent);
         g.sent += chunk.length;
         this._groupProgress(g, 'out');
@@ -439,7 +510,7 @@ class Peer extends EventEmitter {
       this.outgoing.delete(fid);
       g.aborted = true;
       this.groupsOut.delete(g.gid);
-      this.emit('group', { gid: g.gid, dir: 'out', state: 'failed', done: g.sent, path: g.path });
+      this.emit('group', { gid: g.gid, peer: g.peer, dir: 'out', state: 'failed', done: g.sent, path: g.path });
     }
   }
 }

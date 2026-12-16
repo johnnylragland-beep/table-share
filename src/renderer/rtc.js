@@ -1,5 +1,6 @@
 // Screen sharing over WebRTC. Signalling goes through the Table Share link.
-// One connection per direction: "send" carries my screen, "recv" theirs.
+// One ScreenLink per partner, one connection per direction: "send" carries my
+// screen, "recv" theirs.
 class ScreenLink {
   constructor({ send, onRemoteStream, onRemoteEnded, onRemoteProblem, iceServers }) {
     this.send = send;
@@ -33,23 +34,11 @@ class ScreenLink {
 
   async _flush(pc) { const q = pc._q; pc._q = []; for (const c of q) { try { await pc.addIceCandidate(c); } catch {} } }
 
-  async startShare(pick) {
-    this.pick = pick;
-    await window.api.invoke('pick-source', pick);
-    let stream;
-    const video = { frameRate: { ideal: 30, max: 30 } };
-    try { stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: !!pick.audio }); }
-    catch (e) {
-      if (!pick.audio) throw e;
-      stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: false });
-    }
-    this.stopShare(true);
+  // Send `stream` (one capture shared by every link) to this partner.
+  async share(stream, name) {
     this.localStream = stream;
-    const vt = stream.getVideoTracks()[0];
-    if (vt) { vt.contentHint = 'detail'; vt.onended = () => this.stopShare(); }
-    this.send({ type: 'share-start', name: pick.name || '' });
+    this.send({ type: 'share-start', name: name || '' });
     await this.offer();
-    return stream;
   }
 
   // (Re)send my screen, e.g. after the partner reconnects.
@@ -74,11 +63,11 @@ class ScreenLink {
     }
   }
 
-  stopShare(silent) {
-    if (this.localStream) this.localStream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  // Stop sending to this partner (the capture itself is stopped by the caller).
+  unshare(silent) {
     this.localStream = null;
     if (this.sendPC) { this.sendPC.close(); this.sendPC = null; }
-    if (!silent) { this.send({ type: 'share-stop' }); this.onLocalEnded && this.onLocalEnded(); }
+    if (!silent) this.send({ type: 'share-stop' });
   }
 
   closeRemote() {

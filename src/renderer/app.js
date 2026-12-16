@@ -6,9 +6,9 @@ const BLUE = '#5b8cff', AMBER = '#f5a524';
 
 const S = {
   settings: {}, state: { status: 'idle' }, platform: '', version: '',
-  remoteSharing: false, wasConnected: false,
-  tables: {}, tableKey: null, removed: [],
-  groups: new Map(),   // gid -> latest merged group info
+  wasConnected: false,
+  tables: {}, tableKey: null,   // saved tables; the one showing
+  share: null, links: new Map(), remote: new Map(), view: 'all',
   unread: 0,
 };
 
@@ -25,10 +25,11 @@ function fmtSize(n) {
 }
 const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const fmtDay = ts => new Date(ts).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
-const peerName = () => (S.state.peer && S.state.peer.name) || 'your partner';
-const connected = () => S.state.status === 'connected';
-const peerId = () => (S.state.peer && S.state.peer.id) || null;
-const isHost = () => !connected() || !peerId() || S.settings.id < peerId();
+const peerById = id => (S.state.peers || []).find(p => p.id === id) || null;
+const isUp = id => !!id && !!peerById(id);
+const peerName = id => (peerById(id) || {}).name || 'your partner';
+const peerNames = () => (S.state.peers || []).map(p => p.name).join(' & ') || 'your partner';
+const connected = () => (S.state.peers || []).length > 0;
 
 function isTailscaleOrLocal(addr) {
   const m = String(addr || '').replace(/^::ffff:/, '').match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
@@ -112,100 +113,153 @@ $('#dockTable').onclick = () => {
 
 // ---------- header / status ----------
 function renderSeats() {
-  const st = S.state, s = S.settings;
+  const st = S.state, s = S.settings, peers = st.peers || [];
   $('#meName').textContent = s.name || 'You';
   $('#meEmoji').textContent = s.avatar || '🙂';
   const link = $('#link');
   link.className = 'status';
   const chip = $('#peerChip');
-  if (st.status === 'connected') {
+  if (peers.length) {
     link.classList.add('on');
-    $('#linkText').textContent = 'Connected';
-    $('#peerName').textContent = st.peer.name;
-    $('#peerSub').textContent = st.peer.address || '';
-    $('#peerEmoji').textContent = st.peer.avatar || '🙂';
+    $('#linkText').textContent = peers.length > 1 ? `Connected to ${peers.length} computers` : 'Connected';
+    $('#peerName').textContent = peerNames();
+    $('#peerSub').textContent = peers.length === 1 ? (peers[0].address || '') : '';
+    $('#peerEmoji').textContent = peers.map(p => p.avatar || '🙂').join('');
     chip.classList.remove('empty');
+    chip.classList.toggle('multi', peers.length > 1);
   } else {
     chip.classList.add('empty');
+    chip.classList.remove('multi');
     $('#peerEmoji').textContent = '·';
     if (!st.listening && st.port) { link.classList.add('err'); $('#linkText').textContent = 'Network problem'; }
+    else if (st.status === 'asking') { link.classList.add('wait'); $('#linkText').textContent = `Waiting for ${st.target} to accept…`; }
     else if (st.status === 'searching') { link.classList.add('wait'); $('#linkText').textContent = `Waiting for ${st.target}…`; }
     else $('#linkText').textContent = 'Not connected';
-    $('#peerName').textContent = st.status === 'searching' ? st.target : 'No one';
+    $('#peerName').textContent = st.status === 'searching' || st.status === 'asking' ? st.target : 'No one';
     $('#peerSub').textContent = '';
   }
-  $('#dropName').textContent = peerName();
-  $('#askLabel').textContent = connected() ? `Ask to see ${st.peer.name}'s screen` : 'Ask to see their screen';
-  $('#chatInput').placeholder = connected() ? `Message ${st.peer.name}…` : 'Connect to someone to chat';
+  $('#dropName').textContent = peerName(S.tableKey);
+  $('#askLabel').textContent = peers.length === 1 ? `Ask to see ${peers[0].name}'s screen` : 'Ask to see their screen';
+  $('#chatInput').placeholder = !peers.length ? 'Connect to someone to chat' : peers.length > 1 ? 'Message everyone…' : `Message ${peers[0].name}…`;
 }
 
 function renderMat() {
   const st = S.state;
   const idle = $('#idle');
-  const showViewer = S.remoteSharing && connected();
+  const showViewer = S.remote.size > 0 && connected();
+  const sharing = !!S.share;
   $('#viewer').classList.toggle('hidden', !showViewer);
-  $('#sharing').classList.toggle('hidden', !shareLink.sharing || showViewer);
-  const both = shareLink.sharing && showViewer;
+  $('#sharing').classList.toggle('hidden', !sharing || showViewer);
+  const both = sharing && showViewer;
 
-  $('#btnShareBack').classList.toggle('hidden', shareLink.sharing);
+  $('#btnShareBack').classList.toggle('hidden', sharing);
   for (const id of ['#viewerLive', '#btnSwitch2', '#btnStop2']) $(id).classList.toggle('hidden', !both);
-  $('#sharingSource').textContent = shareLink.pick && shareLink.pick.name ? `Showing: ${shareLink.pick.name}` : '';
-  $('#btnAskBack').classList.toggle('hidden', !(shareLink.sharing && !showViewer && connected()));
-  idle.classList.toggle('hidden', showViewer || shareLink.sharing);
-  idle.classList.toggle('searching', st.status === 'searching');
+  $('#sharingSource').textContent = S.share && S.share.name ? `Showing: ${S.share.name}` : '';
+  $('#btnAskBack').classList.toggle('hidden', !(sharing && !showViewer && connected()));
+  idle.classList.toggle('hidden', showViewer || sharing);
+  idle.classList.toggle('searching', st.status === 'searching' || st.status === 'asking');
   $('#idleActions').classList.toggle('hidden', !connected());
   $('#idleOffline').classList.toggle('hidden', connected());
-  $('#btnRejoin').classList.toggle('hidden', !(st.paused && st.target));
+  const canRejoin = !!(st.paused && st.target);
+  $('#btnRejoin').classList.toggle('hidden', !canRejoin);
   $('#btnRejoin').textContent = st.target ? `Connect to ${st.target}` : 'Connect';
-  $('#btnFind').textContent = st.paused && st.target ? 'Someone else…' : 'Connect to someone';
-  $('#btnFind').classList.toggle('primary', !(st.paused && st.target));
-  $('#btnRejoin').classList.toggle('primary', !!(st.paused && st.target));
+  $('#btnFind').textContent = canRejoin ? 'Someone else…' : 'Connect to someone';
+  $('#btnFind').classList.toggle('primary', !canRejoin);
+  $('#btnRejoin').classList.toggle('primary', canRejoin);
   if (connected()) {
-    $('#idleTitle').textContent = `Connected to ${st.peer.name}`;
+    $('#idleTitle').textContent = `Connected to ${peerNames()}`;
     $('#idleText').textContent = 'Share your screen, chat, or minimize this window and drop files on the coffee table.';
+  } else if (st.status === 'asking') {
+    $('#idleTitle').textContent = 'Asking to connect…';
+    $('#idleText').textContent = `Waiting for ${st.target} to click Allow.`;
   } else if (st.status === 'searching') {
     $('#idleTitle').textContent = 'Waiting for connection…';
     $('#idleText').textContent = `Waiting for ${st.target} to open Table Share. You'll connect automatically as soon as it does.`;
-  } else if (st.paused && st.target) {
+  } else if (canRejoin) {
     $('#idleTitle').textContent = S.wasConnected ? 'Disconnected' : 'Ready to connect';
-    $('#idleText').textContent = `Click Connect to connect to ${st.target}. If they connect first, you'll join automatically.`;
+    $('#idleText').textContent = `Click Connect to connect to ${st.target}. If they connect first, you'll be asked to allow it.`;
   } else {
     $('#idleTitle').textContent = 'Welcome to Table Share';
     $('#idleText').textContent = 'Choose who to connect to. You only need to do this once.';
   }
-  $('#sharingText').textContent = connected() ? `Sharing your screen with ${peerName()}` : 'Your screen will be shared once connected';
-  $('#winScreenTitle').textContent = both ? `${peerName()}'s screen · you're sharing too` : showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
+  $('#sharingText').textContent = connected() ? `Sharing your screen with ${peerNames()}` : 'Your screen will be shared once connected';
+  renderViewer();
+  const remoteNames = [...S.remote.keys()].map(id => peerName(id));
+  const viewing = S.view === 'all' || S.remote.size < 2 ? remoteNames.join(' & ') : peerName(S.view);
+  $('#winScreenTitle').textContent = showViewer ? `${viewing}${both ? ' · you\'re sharing too' : ''}` : (sharing ? 'Sharing your screen' : 'Screen');
 }
 
-function renderAll() { renderSeats(); renderMat(); }
+function renderAll() { renderSeats(); renderMat(); renderTableTabs(); }
 
-function syncTableLink() {
-  table.setLink({ connected: connected(), host: isHost(), peerId: peerId() });
-}
+// Click the partner avatar(s) to disconnect one computer.
+$('#peerChip').addEventListener('click', e => {
+  const peers = S.state.peers || [];
+  if (!peers.length) return;
+  e.stopPropagation();
+  const menu = $('#peerMenu');
+  menu.innerHTML = '';
+  for (const p of peers) {
+    const b = document.createElement('button');
+    b.className = 'ctx-danger';
+    b.textContent = `Disconnect ${p.avatar || ''} ${p.name}`;
+    b.onclick = () => { menu.classList.add('hidden'); api.invoke('leave', p.id); };
+    menu.appendChild(b);
+  }
+  menu.classList.remove('hidden');
+  const r = $('#peerChip').getBoundingClientRect();
+  menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = r.bottom + 6 + 'px';
+});
+document.addEventListener('click', e => { if (!e.target.closest('#peerMenu')) $('#peerMenu').classList.add('hidden'); });
 
 function onState(st) {
-  const was = S.state.status;
+  const before = new Set((S.state.peers || []).map(p => p.id));
   S.state = st;
-  if (st.status === 'connected' && peerId()) switchTable(peerId());
-  syncTableLink();
-  if (st.status === 'connected' && was !== 'connected') {
+  const now = new Set((st.peers || []).map(p => p.id));
+  for (const p of st.peers || []) {
+    if (before.has(p.id)) continue;
+    // A new computer joined.
     Sounds.dice();
     const chip = $('#peerChip'); chip.classList.remove('pop'); void chip.offsetWidth; chip.classList.add('pop');
-    if (S.wasConnected || was === 'searching') toast(`Connected to ${st.peer.name}`);
+    toast(`Connected to ${p.name}`, { timeout: 3500 });
     S.wasConnected = true;
-    if (shareLink.sharing) shareLink.offer().catch(() => {});
     closeModal('connectModal');
-    table.onConnected();
-    sendInventory();
+    const t = getT(p.id);
+    syncLink(p.id);
+    t.table.onConnected();
+    sendInventory(p.id);
+    if (S.share) linkFor(p.id).share(S.share.stream, S.share.name).catch(() => {});
   }
-  if (st.status !== 'connected' && was === 'connected') {
+  for (const id of before) {
+    if (now.has(id)) continue;
+    // A computer left.
     Sounds.leave();
-    S.remoteSharing = false;
-    shareLink.closeRemote();
-    $('#remoteVideo').srcObject = null;
+    dropRemote(id);
+    const l = S.links.get(id);
+    if (l) { l.unshare(true); l.closeRemote(); S.links.delete(id); }
+    if (T.has(id)) syncLink(id);
   }
+  pickVisibleTable();
   renderAll();
 }
+
+// Accept or refuse someone who is trying to connect.
+const requestToasts = new Map();
+function onConnRequest(r) {
+  Sounds.knock();
+  const prev = requestToasts.get(r.id); if (prev) prev();
+  let answered = false;
+  const answer = allow => { answered = true; requestToasts.delete(r.id); api.invoke('answer-request', r.id, allow); };
+  const close = toast(`${r.avatar || '🙂'} ${r.name} wants to connect${r.address ? ` (${r.address})` : ''}`, {
+    timeout: 58000,
+    actions: [
+      { label: 'Allow', primary: true, onClick: () => answer(true) },
+      { label: 'Cancel', onClick: () => answer(false) },
+    ],
+  });
+  requestToasts.set(r.id, () => { if (!answered) close(); });
+}
+function onConnRequestGone(r) { const c = requestToasts.get(r.id); if (c) { c(); requestToasts.delete(r.id); } }
 
 // ---------- chat ----------
 let lastDay = '';
@@ -251,53 +305,107 @@ function onChat(m) {
   if (isMin('winChat')) { S.unread++; renderDock(); }
 }
 
-// ---------- coffee table ----------
-function colorFor(ownerId) {
-  const me = S.settings.id, other = peerId();
-  if (other) return ownerId === (me < other ? me : other) ? BLUE : AMBER;
-  return ownerId === me ? BLUE : AMBER;
-}
+// ---------- coffee tables ----------
+// One table per partner computer, each synced live with that computer.
+// Stored as S.tables[partnerId] = { items, removed }; `removed` remembers what
+// was taken off, so syncing doesn't bring it back.
+const T = new Map(); // partner id -> { table, root, removed, groups, saveTimer }
 
-// Each partner has their own table: S.tables[partnerId] = { items, removed }.
-// `removed` remembers what was taken off, so syncing doesn't bring it back.
-let saveTimer = null;
-function saveTableNow() {
-  clearTimeout(saveTimer);
-  if (!S.tableKey) return;
-  const data = { items: table.serialize(), removed: S.removed.slice(-1000) };
-  S.tables[S.tableKey] = data;
-  api.invoke('table-save', S.tableKey, data);
+function saveTableNow(key) {
+  const t = T.get(key);
+  if (!t) return;
+  clearTimeout(t.saveTimer);
+  const data = { items: t.table.serialize(), removed: t.removed.slice(-1000) };
+  S.tables[key] = data;
+  api.invoke('table-save', key, data);
 }
-function scheduleTableSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveTableNow, 1000); }
+function scheduleTableSave(key) { const t = T.get(key); if (!t) return; clearTimeout(t.saveTimer); t.saveTimer = setTimeout(() => saveTableNow(key), 1000); }
 
-function switchTable(key) {
-  if (key === S.tableKey) return;
-  if (S.tableKey) saveTableNow();
-  let t = key && S.tables[key];
-  if (!t && key && key !== '_legacy' && S.tables._legacy) {
-    t = S.tables._legacy;                       // pre-1.4 table goes to the first partner
+function getT(key) {
+  if (T.has(key)) return T.get(key);
+  let saved = S.tables[key];
+  if (!saved && key !== '_legacy' && S.tables._legacy) {
+    saved = S.tables._legacy;                   // pre-1.4 table goes to the first partner
     delete S.tables._legacy;
     api.invoke('table-save', '_legacy', { drop: true });
   }
-  S.tableKey = key || null;
-  S.removed = (t && Array.isArray(t.removed)) ? t.removed.slice() : [];
-  S.groups.clear();
-  table.load(t && Array.isArray(t.items) ? t.items : []);
-  if (S.tableKey) saveTableNow();
+  const root = document.createElement('div');
+  root.className = 'table-root hidden';
+  $('#tableRoot').appendChild(root);
+  const t = { root, removed: saved && Array.isArray(saved.removed) ? saved.removed.slice() : [], groups: new Map(), saveTimer: null };
+  t.table = new CoffeeTable(root, {
+    send: msg => api.invoke('peer-send', msg, key),
+    myId: S.settings.id,
+    colorFor: ownerId => ownerId === (S.settings.id < key ? S.settings.id : key) ? BLUE : AMBER,
+    onOpen: item => openItem(item),
+    onContextMenu: (item, x, y) => showCtx(item, x, y),
+    onChange: () => scheduleTableSave(key),
+    onRemove: ids => { for (const id of ids) if (!t.removed.includes(id)) t.removed.push(id); },
+  });
+  T.set(key, t);
+  t.table.load(saved && Array.isArray(saved.items) ? saved.items : []);
+  saveTableNow(key);
+  return t;
 }
 
-function sendInventory() {
-  const items = table.serialize().map(m => { const c = { ...m }; delete c.path; return c; });
-  api.invoke('peer-send', { type: 'table-inventory', items, removed: S.removed.slice(-1000) });
+const curT = () => S.tableKey && T.get(S.tableKey);
+function syncLink(key) {
+  const t = T.get(key);
+  if (t) t.table.setLink({ connected: isUp(key), host: S.settings.id < key, peerId: key });
 }
 
-// The partner told us what's on their copy of our shared table.
+function showTableFor(key) {
+  if (!key) return;
+  getT(key);
+  S.tableKey = key;
+  for (const [k, t] of T) t.root.classList.toggle('hidden', k !== key);
+  const tab = document.querySelector(`#tableTabs [data-key="${CSS.escape(key)}"]`);
+  if (tab) tab.classList.remove('new');
+  renderTableTabs();
+  $('#dropName').textContent = peerName(key);
+}
+
+// Keep the chosen table if that computer is still here; otherwise show a connected one.
+function pickVisibleTable() {
+  const peers = S.state.peers || [];
+  if (S.tableKey && (isUp(S.tableKey) || !peers.length)) return showTableFor(S.tableKey);
+  if (peers.length) return showTableFor(peers[0].id);
+  showTableFor(S.settings.lastPeerId || (S.tables._legacy ? '_legacy' : null));
+}
+
+function renderTableTabs() {
+  const peers = S.state.peers || [];
+  const box = $('#tableTabs');
+  box.classList.toggle('hidden', peers.length < 2);
+  const marked = new Set([...box.querySelectorAll('.new')].map(b => b.dataset.key));
+  box.innerHTML = '';
+  for (const p of peers) {
+    const b = document.createElement('button');
+    b.className = 'seg-btn' + (p.id === S.tableKey ? ' on' : '') + (marked.has(p.id) && p.id !== S.tableKey ? ' new' : '');
+    b.dataset.key = p.id;
+    b.title = `Show the table you share with ${p.name}`;
+    b.textContent = `${p.avatar || '🙂'} ${p.name}`;
+    b.onclick = () => showTableFor(p.id);
+    box.appendChild(b);
+  }
+}
+
+function sendInventory(key) {
+  const t = T.get(key);
+  if (!t) return;
+  const items = t.table.serialize().map(m => { const c = { ...m }; delete c.path; return c; });
+  api.invoke('peer-send', { type: 'table-inventory', items, removed: t.removed.slice(-1000) }, key);
+}
+
+// A partner told us what's on their copy of the table we share with them.
 function mergeInventory(m) {
-  if (!connected() || S.tableKey !== peerId()) return;
-  const removed = new Set(S.removed);
+  const key = m.peer;
+  if (!isUp(key)) return;
+  const t = getT(key), table = t.table;
+  const removed = new Set(t.removed);
   for (const id of Array.isArray(m.removed) ? m.removed : []) {
     if (typeof id !== 'string') continue;
-    if (!removed.has(id)) { removed.add(id); S.removed.push(id); }
+    if (!removed.has(id)) { removed.add(id); t.removed.push(id); }
     if (table.items.has(id)) table.removeItem(id, { broadcast: false });
   }
   let added = 0;
@@ -308,28 +416,19 @@ function mergeInventory(m) {
     const it = { ...r, dir }; delete it.path;
     table.addItem(it, { animate: true });
     added++;
-    if (dir === 'in') api.invoke('guess-path', r.name).then(p => { if (p) { table.updateItem(r.id, { path: p }); scheduleTableSave(); } });
+    if (dir === 'in') api.invoke('guess-path', r.name).then(p => { if (p) { table.updateItem(r.id, { path: p }); scheduleTableSave(key); } });
   }
-  if (isHost()) table.syncPositions();
-  scheduleTableSave();
-  if (added) toast(`Synced ${added} item${added > 1 ? 's' : ''} from ${peerName()}'s table`, { timeout: 3000 });
+  if (S.settings.id < key) table.onConnected();   // the host re-sends positions
+  scheduleTableSave(key);
+  if (added) toast(`Synced ${added} item${added > 1 ? 's' : ''} from ${peerName(key)}'s table`, { timeout: 3000 });
 }
-
-const table = new CoffeeTable($('#tableRoot'), {
-  send: msg => api.invoke('peer-send', msg),
-  myId: null, // filled in at init
-  colorFor,
-  onOpen: item => openItem(item),
-  onContextMenu: (item, x, y) => showCtx(item, x, y),
-  onChange: scheduleTableSave,
-  onRemove: ids => { for (const id of ids) if (!S.removed.includes(id)) S.removed.push(id); },
-});
 
 function itemMeta(item) { return (item && (item.meta || item)) || {}; }
 function openItem(item) {
   const m = itemMeta(item);
   if (m.state === 'done' && m.path) api.invoke('open-path', m.path);
   else if (m.state === 'failed') toast('This one didn\'t arrive. Ask them to drop it again.', { kind: 'error' });
+  else if (m.state === 'done') toast('This file isn\'t on this computer anymore.', { kind: 'error' });
   else toast('Still on its way…', { timeout: 2500 });
 }
 
@@ -355,38 +454,42 @@ $('#ctxMenu').addEventListener('click', e => {
   const id = m.id || ctxItem.id;
   if (b.dataset.act === 'open') openItem(ctxItem);
   if (b.dataset.act === 'folder') api.invoke('show-in-folder', m.path);
-  if (b.dataset.act === 'remove') table.removeItem(id, { broadcast: true });
+  if (b.dataset.act === 'remove' && curT()) curT().table.removeItem(id, { broadcast: true });
   hideCtx();
 });
 window.addEventListener('blur', hideCtx);
 
+function markTable(key) {
+  if (tableCovered()) { $('#tableBadge').classList.remove('hidden'); $('#tableBadge').classList.add('dot'); $('#tableBadge').textContent = ''; pulse($('#dockTable')); }
+  if (key !== S.tableKey) { const tab = document.querySelector(`#tableTabs [data-key="${CSS.escape(key)}"]`); if (tab) tab.classList.add('new'); }
+}
+
 // group (file transfer) events -> table items
 function onGroup(g) {
-  const prev = S.groups.get(g.gid);
+  if (!g.peer) return;
+  const t = getT(g.peer);
+  const prev = t.groups.get(g.gid);
   const merged = { ...(prev || {}), ...g };
-  S.groups.set(g.gid, merged);
+  t.groups.set(g.gid, merged);
   const patch = { id: g.gid };
   for (const k of ['name', 'isDir', 'count', 'size', 'dir', 'state', 'done', 'path', 'owner', 'x', 'y', 'a']) if (g[k] !== undefined) patch[k] = g[k];
-  if (!prev && g.name !== undefined) table.addItem(patch);
-  else table.updateItem(g.gid, patch);
+  if (!prev && g.name !== undefined) t.table.addItem(patch);
+  else t.table.updateItem(g.gid, patch);
 
   const wasDone = prev && prev.state === 'done';
   if (g.state === 'done' && !wasDone && prev) {
     Sounds.slide();
     if (merged.dir === 'in') {
-      toast(`${peerName()} put ${merged.name} on the table`, {
+      toast(`${peerName(g.peer)} put ${merged.name} on the table`, {
         actions: [
           { label: 'Open', primary: true, onClick: () => api.invoke('open-path', merged.path) },
           { label: 'Show in folder', onClick: () => api.invoke('show-in-folder', merged.path) },
         ],
       });
-      if (tableCovered()) { $('#tableBadge').classList.remove('hidden'); $('#tableBadge').classList.add('dot'); $('#tableBadge').textContent = ''; }
+      markTable(g.peer);
     }
   }
-  if (!prev && merged.dir === 'in') {
-    Sounds.slide();
-    if (tableCovered()) { $('#tableBadge').classList.remove('hidden'); $('#tableBadge').classList.add('dot'); $('#tableBadge').textContent = ''; pulse($('#dockTable')); }
-  }
+  if (!prev && merged.dir === 'in') { Sounds.slide(); markTable(g.peer); }
   if (g.state === 'failed' && !(prev && prev.state === 'failed')) toast(`${merged.name || 'A file'} didn't make it across.`, { kind: 'error' });
 }
 
@@ -401,6 +504,7 @@ function fanPositions(n, x, y) {
 }
 
 function dropPoint(clientX, clientY) {
+  const table = curT().table;
   if (!tableCovered() && clientX != null) {
     const p = table.clientToTable(clientX, clientY);
     if (p && p.inside) return p;
@@ -415,16 +519,24 @@ function afterDrop() {
   Sounds.slide();
   if (tableCovered()) {
     pulse($('#dockTable'));
-    toast('On the table', { timeout: 3500, actions: [{ label: 'Show table', primary: true, onClick: showTable }] });
+    toast(`On the table for ${peerName(S.tableKey)}`, { timeout: 3500, actions: [{ label: 'Show table', primary: true, onClick: showTable }] });
   }
+}
+
+// Files go to the computer whose table is showing.
+function dropTarget() {
+  if (!connected()) { toast('Not connected yet. Connect first, then drop files on the table.', { kind: 'error' }); return null; }
+  if (!isUp(S.tableKey)) { toast('That computer isn\'t connected right now. Pick another table.', { kind: 'error' }); return null; }
+  return S.tableKey;
 }
 
 async function sendPaths(paths, clientX, clientY) {
   paths = paths.filter(Boolean);
   if (!paths.length) return;
-  if (!connected()) { toast('Not connected yet. Connect first, then drop files on the table.', { kind: 'error' }); return; }
+  const to = dropTarget();
+  if (!to) return;
   const p = dropPoint(clientX, clientY);
-  await api.invoke('send-files', paths, { positions: fanPositions(paths.length, p.x, p.y) });
+  await api.invoke('send-files', paths, { positions: fanPositions(paths.length, p.x, p.y) }, to);
   afterDrop();
 }
 
@@ -442,36 +554,133 @@ window.addEventListener('drop', e => {
 });
 
 $('#btnPick').onclick = async () => {
-  if (!connected()) { toast('Not connected yet.', { kind: 'error' }); return; }
+  const to = dropTarget();
+  if (!to) return;
   const p = dropPoint();
-  if (await api.invoke('choose-files', { x: p.x, y: p.y })) afterDrop();
+  if (await api.invoke('choose-files', { x: p.x, y: p.y }, to)) afterDrop();
 };
 $('#btnFolder').onclick = () => api.invoke('open-downloads');
-$('#btnTidy').onclick = () => table.tidy();
+$('#btnTidy').onclick = () => curT() && curT().table.tidy();
 
 // ---------- screen sharing ----------
-const shareLink = new ScreenLink({
-  send: msg => api.invoke('peer-send', msg),
-  iceServers: () => {
-    const addr = S.state.peer && S.state.peer.address;
-    return addr && !isTailscaleOrLocal(addr) ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
-  },
-  onRemoteStream: stream => {
-    const v = $('#remoteVideo');
-    v.srcObject = stream;
-    v.onloadeddata = () => $('#viewerWait').classList.add('hidden');
-    v.play().catch(() => {});
-  },
-  onRemoteEnded: () => {
-    if (S.remoteSharing && connected()) toast(`${peerName()} stopped sharing`, { timeout: 3500 });
-    S.remoteSharing = false;
-    $('#remoteVideo').srcObject = null;
-    if (document.fullscreenElement) document.exitFullscreen();
-    renderMat();
-  },
-  onRemoteProblem: () => toast('The picture couldn\'t get through. If this keeps happening, use “Allow connections” in Settings on both computers.', { kind: 'error', timeout: 9000 }),
+// S.share: my capture, sent to every partner. S.links: one ScreenLink per
+// partner. S.remote: partners whose screen I'm receiving (one tile each).
+function linkFor(id) {
+  if (S.links.has(id)) return S.links.get(id);
+  const l = new ScreenLink({
+    send: msg => api.invoke('peer-send', msg, id),
+    iceServers: () => {
+      const p = peerById(id);
+      return p && p.address && !isTailscaleOrLocal(p.address) ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
+    },
+    onRemoteStream: stream => showRemote(id, stream),
+    onRemoteEnded: () => {
+      if (S.remote.has(id) && isUp(id)) toast(`${peerName(id)} stopped sharing`, { timeout: 3500 });
+      dropRemote(id);
+    },
+    onRemoteProblem: () => toast(`${peerName(id)}'s picture couldn't get through. If this keeps happening, use “Allow connections” in Settings on both computers.`, { kind: 'error', timeout: 9000 }),
+  });
+  S.links.set(id, l);
+  return l;
+}
+
+function tileFor(id) {
+  let tile = document.querySelector(`#viewerFrame .tile[data-peer="${CSS.escape(id)}"]`);
+  if (tile) return tile;
+  tile = document.createElement('div');
+  tile.className = 'tile';
+  tile.dataset.peer = id;
+  tile.innerHTML = `<video autoplay playsinline></video>
+    <div class="viewer-wait"><div class="spinner"></div><span></span></div>
+    <div class="tile-bar"><span class="tile-name"></span>
+      <label class="vol hidden" title="Volume"><span class="vol-icon">🔊</span><input type="range" min="0" max="100" step="1"></label></div>`;
+  tile.querySelector('.viewer-wait span').textContent = `Connecting to ${peerName(id)}'s screen…`;
+  tile.querySelector('.tile-name').textContent = `${peerName(id)}'s screen`;
+  const video = tile.querySelector('video');
+  const range = tile.querySelector('input');
+  const saved = Number(localStorage['vol:' + id]);
+  range.value = Number.isFinite(saved) && localStorage['vol:' + id] != null ? saved : 100;
+  const applyVol = () => {
+    video.volume = range.value / 100;
+    tile.querySelector('.vol-icon').textContent = +range.value === 0 ? '🔇' : range.value < 50 ? '🔉' : '🔊';
+    try { localStorage['vol:' + id] = range.value; } catch {}
+  };
+  range.addEventListener('input', applyVol);
+  tile.querySelector('.vol-icon').addEventListener('click', e => { e.preventDefault(); range.value = +range.value ? 0 : 100; applyVol(); });
+  applyVol();
+  // Double-click: from the side-by-side view, focus that screen; otherwise full screen.
+  tile.addEventListener('dblclick', e => {
+    if (e.target.closest('.tile-bar')) return;
+    if (S.view === 'all' && S.remote.size > 1) { S.view = id; renderMat(); }
+    else $('#btnFull').click();
+  });
+  $('#viewerFrame').appendChild(tile);
+  return tile;
+}
+
+function remoteShareBegan(id) {
+  if (!S.remote.has(id)) S.remote.set(id, null);
+  tileFor(id).querySelector('.viewer-wait').classList.remove('hidden');
+  if (isMin('winScreen')) setMin('winScreen', false);
+  renderMat();
+}
+
+function showRemote(id, stream) {
+  S.remote.set(id, stream);
+  const tile = tileFor(id);
+  const v = tile.querySelector('video');
+  if (v.srcObject !== stream) v.srcObject = stream;
+  v.onloadeddata = () => tile.querySelector('.viewer-wait').classList.add('hidden');
+  v.play().catch(() => {});
+  // ontrack fires once per track, so audio may show up after the video.
+  tile.querySelector('.vol').classList.toggle('hidden', !stream.getAudioTracks().length);
+  stream.onaddtrack = () => tile.querySelector('.vol').classList.toggle('hidden', !stream.getAudioTracks().length);
+  renderMat();
+}
+
+function dropRemote(id) {
+  if (!S.remote.has(id)) return;
+  S.remote.delete(id);
+  const tile = document.querySelector(`#viewerFrame .tile[data-peer="${CSS.escape(id)}"]`);
+  if (tile) { tile.querySelector('video').srcObject = null; tile.remove(); }
+  if (S.view === id) S.view = 'all';
+  if (!S.remote.size && document.fullscreenElement) document.exitFullscreen();
+  renderMat();
+}
+
+// Tabs over the viewer: one per shared screen, plus "Side by side".
+function renderViewer() {
+  const ids = [...S.remote.keys()];
+  if (S.view !== 'all' && !S.remote.has(S.view)) S.view = 'all';
+  const multi = ids.length > 1;
+  const frame = $('#viewerFrame');
+  frame.classList.toggle('grid', multi && S.view === 'all');
+  frame.style.setProperty('--cols', ids.length > 2 ? 2 : ids.length || 1);
+  for (const tile of frame.querySelectorAll('.tile')) tile.classList.toggle('hidden', multi && S.view !== 'all' && tile.dataset.peer !== S.view);
+  const tabs = $('#viewTabs');
+  tabs.classList.toggle('hidden', !multi);
+  $('#viewerTitle').classList.toggle('hidden', multi);
+  if (!multi) { $('#viewerTitle').textContent = ids.length ? `${peerName(ids[0])}'s screen` : ''; return; }
+  tabs.innerHTML = '';
+  const add = (key, label) => {
+    const b = document.createElement('button');
+    b.className = 'seg-btn' + (S.view === key ? ' on' : '');
+    b.textContent = label;
+    b.onclick = () => { S.view = key; renderMat(); };
+    tabs.appendChild(b);
+  };
+  add('all', 'Side by side');
+  for (const id of ids) add(id, `${peerById(id)?.avatar || '🖥️'} ${peerName(id)}`);
+}
+// Number keys switch screens: 0 = side by side, 1..n = each screen.
+document.addEventListener('keydown', e => {
+  if (S.remote.size < 2 || e.target.closest?.('input, textarea') || isMin('winScreen')) return;
+  const n = Number(e.key);
+  if (!Number.isInteger(n)) return;
+  const ids = [...S.remote.keys()];
+  if (n === 0) S.view = 'all'; else if (ids[n - 1]) S.view = ids[n - 1]; else return;
+  renderMat();
 });
-shareLink.onLocalEnded = () => renderMat();
 
 async function openSourcePicker() {
   if (!connected()) { toast('Not connected yet.', { kind: 'error' }); return; }
@@ -503,28 +712,52 @@ async function openSourcePicker() {
   }
 }
 
+async function capture(pick) {
+  await api.invoke('pick-source', pick);
+  const video = { frameRate: { ideal: 30, max: 30 } };
+  try { return await navigator.mediaDevices.getDisplayMedia({ video, audio: !!pick.audio }); }
+  catch (e) {
+    if (!pick.audio) throw e;
+    return navigator.mediaDevices.getDisplayMedia({ video, audio: false });
+  }
+}
+
 async function beginShare(pick) {
   closeModal('sourceModal');
   pick.audio = S.platform === 'win32' && $('#shareAudio').checked;
   try {
-    await shareLink.startShare(pick);
+    const stream = await capture(pick);
+    if (S.share) stopShare(true);
+    const vt = stream.getVideoTracks()[0];
+    if (vt) { vt.contentHint = 'detail'; vt.onended = () => stopShare(); }
+    S.share = { stream, name: pick.name || '' };
+    for (const p of S.state.peers || []) linkFor(p.id).share(stream, S.share.name).catch(() => {});
     renderMat();
   } catch (e) {
     toast('Couldn\'t start sharing: ' + (e.message || e), { kind: 'error' });
   }
 }
 
+// silent: swapping to another screen, so partners don't see a "stopped".
+function stopShare(silent) {
+  if (!S.share) return;
+  S.share.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  S.share = null;
+  for (const l of S.links.values()) l.unshare(silent);
+  renderMat();
+}
+
 $('#btnShare').onclick = openSourcePicker;
 $('#btnSwitch').onclick = openSourcePicker;
 $('#btnShareBack').onclick = openSourcePicker;
 $('#btnSwitch2').onclick = openSourcePicker;
-$('#btnStop2').onclick = () => { shareLink.stopShare(); };
+$('#btnStop2').onclick = () => stopShare();
 $('#btnAskBack').onclick = () => $('#btnAsk').click();
-$('#btnStop').onclick = () => { shareLink.stopShare(); };
+$('#btnStop').onclick = () => stopShare();
 $('#btnAsk').onclick = () => {
   if (!connected()) return;
   api.invoke('peer-send', { type: 'share-request' });
-  toast(`Asked ${peerName()} to show their screen…`, { timeout: 3500 });
+  toast(`Asked ${peerNames()} to show their screen…`, { timeout: 3500 });
 };
 $('#btnZoom').onclick = () => {
   const f = $('#viewerFrame');
@@ -532,44 +765,37 @@ $('#btnZoom').onclick = () => {
   $('#btnZoom').textContent = f.classList.contains('actual') ? 'Fit to window' : 'Actual size';
 };
 $('#btnFull').onclick = () => { const f = $('#viewerFrame'); document.fullscreenElement ? document.exitFullscreen() : f.requestFullscreen(); };
-$('#viewerFrame').addEventListener('dblclick', () => $('#btnFull').click());
-
-function remoteShareBegan() {
-  S.remoteSharing = true;
-  $('#viewerTitle').textContent = `${peerName()}'s screen`;
-  $('#viewerWait').classList.remove('hidden');
-  if (isMin('winScreen')) setMin('winScreen', false);
-  renderMat();
-}
 
 function onPeerMsg(m) {
+  const id = m.peer;
   if (m.type === 'table-inventory') { mergeInventory(m); return; }
-  if (typeof m.type === 'string' && m.type.startsWith('table-')) { table.handleMessage(m); return; }
+  if (typeof m.type === 'string' && m.type.startsWith('table-')) { if (isUp(id)) getT(id).table.handleMessage(m); return; }
   switch (m.type) {
     case 'share-start':
-      remoteShareBegan();
+      remoteShareBegan(id);
       Sounds.slide();
       break;
     case 'share-stop':
-      if (m.local) { S.remoteSharing = false; shareLink.closeRemote(); renderMat(); }
-      else shareLink.handle(m);
+      if (m.local) { const l = S.links.get(id); if (l) l.closeRemote(); dropRemote(id); }
+      else if (S.links.has(id)) S.links.get(id).handle(m);
       break;
     case 'rtc':
-      if (m.from === 'sharer' && !S.remoteSharing) remoteShareBegan();
-      shareLink.handle(m).catch(err => console.warn('rtc', err));
+      if (!isUp(id)) break;
+      if (m.from === 'sharer' && !S.remote.has(id)) remoteShareBegan(id);
+      linkFor(id).handle(m).catch(err => console.warn('rtc', err));
       break;
     case 'share-request':
       Sounds.knock();
-      toast(`${peerName()} would like to see your screen`, {
+      toast(`${peerName(id)} would like to see your screen`, {
         timeout: 30000,
         actions: [
-          { label: 'Show my screen', primary: true, onClick: () => { setMin('winScreen', false); openSourcePicker(); } },
-          { label: 'Not now', onClick: () => api.invoke('peer-send', { type: 'share-decline' }) },
+          { label: 'Show my screen', primary: true, onClick: () => { setMin('winScreen', false); if (!S.share) openSourcePicker(); } },
+          { label: 'Not now', onClick: () => api.invoke('peer-send', { type: 'share-decline' }, id) },
         ],
       });
       break;
     case 'share-decline':
-      toast(`${peerName()} said "not right now"`);
+      toast(`${peerName(id)} said "not right now"`);
       break;
   }
 }
@@ -731,7 +957,7 @@ $('#btnFirewall').onclick = fixFirewall;
 $('#btnFirewallBar').onclick = fixFirewall;
 $('#btnFirewallLater').onclick = () => { localStorage.fwLater = '1'; $('#firewallBar').classList.add('hidden'); };
 $('#btnClearChat').onclick = async () => { await api.invoke('clear-chat'); chatEmpty(); };
-$('#btnClearTable').onclick = () => { table.clear({ broadcast: true }); S.groups.clear(); toast('Table cleared. Your files are still in the Received folder.', { timeout: 3500 }); };
+$('#btnClearTable').onclick = () => { const t = curT(); if (!t) return; t.table.clear({ broadcast: true }); t.groups.clear(); toast('Table cleared. Your files are still in the Received folder.', { timeout: 3500 }); };
 $('#btnLeave').onclick = async () => { await api.invoke('leave'); closeModal('settingsModal'); };
 $('#btnCheck').onclick = () => { $('#updState').textContent = 'Checking…'; api.invoke('update-check'); };
 
@@ -745,30 +971,24 @@ function onUpdate(u) {
     $('#updateBar').classList.remove('hidden');
   }
 }
-$('#btnUpdate').onclick = () => { if (shareLink.sharing) shareLink.stopShare(); api.invoke('update-install'); };
+$('#btnUpdate').onclick = () => { stopShare(); api.invoke('update-install'); };
 
 // ---------- start ----------
 (async function init() {
   const d = await api.invoke('init');
   S.settings = d.settings; S.state = d.state; S.platform = d.platform; S.version = d.version;
-  table.myId = d.settings.id;
-  if (table.o) table.o.myId = d.settings.id;
   Sounds.setEnabled(d.settings.sounds !== false);
   document.body.classList.add('os-' + d.platform);
   if (d.chat.length) d.chat.forEach(m => addNote(m, { animate: false })); else chatEmpty();
   S.tables = d.tables && typeof d.tables === 'object' ? d.tables : {};
-  {
-    const pid = d.state.status === 'connected' && d.state.peer ? d.state.peer.id : null;
-    const key = pid || d.settings.lastPeerId || (S.tables._legacy ? '_legacy' : null);
-    switchTable(key);
-  }
   try {
     const ws = JSON.parse(localStorage.winState || '{}');
     WINS.forEach(id => $('#' + id).classList.toggle('min', !!ws[id]));
   } catch {}
   renderDock();
-  S.wasConnected = d.state.status === 'connected';
-  syncTableLink();
+  S.wasConnected = connected();
+  for (const p of d.state.peers || []) { getT(p.id); syncLink(p.id); }
+  pickVisibleTable();
   renderAll();
   onUpdate(d.update || {});
 
@@ -777,10 +997,12 @@ $('#btnUpdate').onclick = () => { if (shareLink.sharing) shareLink.stopShare(); 
   api.on('chat', onChat);
   api.on('group', onGroup);
   api.on('peer-msg', onPeerMsg);
+  api.on('conn-request', onConnRequest);
+  api.on('conn-request-gone', onConnRequestGone);
   api.on('toast', t => toast(t.text, { kind: t.kind }));
   api.on('update', onUpdate);
 
-  if (d.state.status === 'connected') { table.onConnected(); sendInventory(); }
+  for (const p of d.state.peers || []) { T.get(p.id).table.onConnected(); sendInventory(p.id); }
   if (!d.settings.peer && !d.settings.setupDone) openConnect();
   if (d.platform === 'win32' && d.packaged) renderFirewall(await api.invoke('firewall-status'));
 })();

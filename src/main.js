@@ -82,7 +82,6 @@ function notify(title, body) {
   if (win) win.flashFrame(true);
 }
 
-function peerName() { const s = peer.state(); return (s.peer && s.peer.name) || 'Your partner'; }
 
 
 function startPeer() {
@@ -103,12 +102,19 @@ function startPeer() {
     notify('Table Share', `Connected to ${p.name}`);
     toUI('settings', settings);
   });
-  peer.on('disconnected', () => toUI('peer-msg', { type: 'share-stop', local: true }));
+  peer.on('disconnected', d => toUI('peer-msg', { type: 'share-stop', local: true, peer: d.id }));
+  peer.on('request', r => {
+    toUI('conn-request', r);
+    notify('Table Share', `${r.name} wants to connect`);
+    if (win) { if (win.isMinimized()) win.restore(); win.show(); }
+  });
+  peer.on('request-gone', r => toUI('conn-request-gone', r));
+  peer.on('declined', m => toUI('toast', { kind: 'error', text: `${m.name || 'They'} didn't accept the connection.` }));
   let lastBusy = 0; // the dialler retries every few seconds; don't repeat the toast
   peer.on('busy', m => {
     if (Date.now() - lastBusy < 120000) return;
     lastBusy = Date.now();
-    toUI('toast', { kind: 'error', text: `${m.name || 'That computer'} is connected to someone else right now. You'll connect when they're free.` });
+    toUI('toast', { kind: 'error', text: `${m.name || 'That computer'} already has the most connections it allows.` });
   });
   peer.on('chat', m => {
     chat.push(m); if (chat.length > 500) chat = chat.slice(-500); writeJSON('chat.json', chat);
@@ -117,11 +123,11 @@ function startPeer() {
   });
   peer.on('group', g => {
     toUI('group', g);
-    if (g.dir === 'in' && g.state === 'done') notify(peerName(), `Put ${g.name} on the table`);
+    if (g.dir === 'in' && g.state === 'done') notify(peer.peerName(g.peer), `Put ${g.name} on the table`);
   });
   peer.on('message', m => {
-    if (m.type === 'share-request') notify(peerName(), 'Would like to see your screen');
-    if (m.type === 'share-start') notify(peerName(), 'Started sharing their screen');
+    if (m.type === 'share-request') notify(m.fromName, 'Would like to see your screen');
+    if (m.type === 'share-start') notify(m.fromName, 'Started sharing their screen');
     toUI('peer-msg', m);
   });
   peer.start();
@@ -256,7 +262,8 @@ function setupIPC() {
     peer.setTarget(settings.peer);
     return settings;
   });
-  ipcMain.handle('leave', () => peer.leave());
+  ipcMain.handle('leave', (_e, id) => peer.leave(typeof id === 'string' ? id : undefined));
+  ipcMain.handle('answer-request', (_e, id, allow) => peer.answer(id, !!allow));
   ipcMain.handle('rejoin', () => peer.setTarget(settings.peer));
   ipcMain.handle('chat', (_e, text) => {
     const m = peer.sendChat(text);
@@ -276,9 +283,9 @@ function setupIPC() {
     const p = path.join(settings.downloadDir, name);
     return fs.existsSync(p) ? p : null;
   });
-  ipcMain.handle('send-files', async (_e, paths, opts) => {
-    if (!peer.active || !Array.isArray(paths)) return false;
-    await peer.sendFiles(paths.filter(p => typeof p === 'string' && p), opts || {});
+  ipcMain.handle('send-files', async (_e, paths, opts, to) => {
+    if (!peer.conns.has(to) || !Array.isArray(paths)) return false;
+    await peer.sendFiles(paths.filter(p => typeof p === 'string' && p), opts || {}, to);
     return true;
   });
   ipcMain.handle('local-ips', () => {
@@ -288,7 +295,7 @@ function setupIPC() {
     }
     return out;
   });
-  ipcMain.handle('peer-send', (_e, msg) => peer.sendJSON(msg));
+  ipcMain.handle('peer-send', (_e, msg, to) => peer.sendJSON(msg, typeof to === 'string' ? to : undefined));
   ipcMain.handle('sources', async () => {
     const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 250 }, fetchWindowIcons: true });
     return list.filter(s => s.name !== 'Table Share' && !s.name.startsWith('Table Share (')).map(s => ({
@@ -315,13 +322,13 @@ function setupIPC() {
     settings.downloadDir = r.filePaths[0]; writeJSON('settings.json', settings);
     return settings.downloadDir;
   });
-  ipcMain.handle('choose-files', async (_e, at) => {
+  ipcMain.handle('choose-files', async (_e, at, to) => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
-    if (r.canceled || !r.filePaths.length || !peer.active) return false;
+    if (r.canceled || !r.filePaths.length || !peer.conns.has(to)) return false;
     // Fan the cards out around the requested spot (table coords, 1600x1000).
     const cx = at && Number.isFinite(at.x) ? at.x : 800, cy = at && Number.isFinite(at.y) ? at.y : 500;
     const positions = r.filePaths.map((_, i) => ({ x: cx + (i - (r.filePaths.length - 1) / 2) * 70, y: cy + (i % 2) * 24, a: (Math.random() - 0.5) * 0.5 }));
-    await peer.sendFiles(r.filePaths, { positions });
+    await peer.sendFiles(r.filePaths, { positions }, to);
     return true;
   });
   ipcMain.handle('firewall-status', () => firewallStatus());

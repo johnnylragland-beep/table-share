@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/mai
 1. Open Table Share. The **Connect** window lists the devices on your Tailscale network.
 2. Click the other person's computer. Devices that already have Table Share open show a green check.
    No Tailscale? Use the **Direct IP** tab and type the other computer's IP address. On the same network use its local IP (192.168.x.x). Over the internet, the other side must forward TCP port 47820 on their router to that computer.
-3. That's all. Only **one** of you has to do this, because the other computer learns the address automatically. After that, opening Table Share shows a **Connect to …** button. Click it (either of you) to connect; it doesn't connect on its own at startup unless you turn on *Connect automatically when Table Share opens* in Settings. Once connected, a dropped link reconnects by itself; clicking Disconnect (or switching to another computer) stops both sides from reconnecting until someone clicks Connect.
+3. That's all. Only **one** of you has to do this, because the other computer learns the address automatically. After that, opening Table Share shows a **Connect to …** button. Click it (either of you) to connect; it doesn't connect on its own at startup unless you turn on *Connect automatically when Table Share opens* in Settings. When another computer tries to connect to you, you get an **Allow / Cancel** prompt (a computer that dropped off less than a minute ago reconnects without asking). Once connected, a dropped link reconnects by itself; clicking Disconnect stops both sides from reconnecting until someone clicks Connect.
 
 Optional: in **Settings**, turn on *Start when the computer starts* so the app is always ready.
 On Windows, click **Allow** when the app asks about the firewall. This is a one-time step so the other person can reach you.
@@ -39,11 +39,14 @@ On Windows, click **Allow** when the app asks about the firewall. This is a one-
 | Send files or folders | Drag them onto the table (or anywhere), or click **Send files…** |
 | Move files around | Grab and fling the cards; the other person sees them move live |
 | Open a file | Double-click its card. Right-click for Show in folder / Remove from table |
-| Different computers | Each computer you connect to has its own table, so it shows only the files shared with that computer. When you connect, both sides sync their copies: missing cards come back and removed ones stay removed |
+| Several computers at once | Up to 4 computers can be connected to you at the same time. Each has its own table; switch with the buttons at the top of the table, and files you drop go to the table that's showing. When a computer connects, both sides sync that table: missing cards come back and removed ones stay removed |
+| Disconnect one computer | Click their avatar(s) in the top bar and pick who to disconnect |
 | Find received files | Click **Received folder** (default: `Downloads/Table Share`) |
 | Show your screen | Click **Share my screen** and pick a screen or window |
 | See their screen | Click **Ask to see their screen** to send them a request |
-| Share both ways | While watching theirs, click **Share my screen too**. You only see their screen; a LIVE tag in the bar shows you are sharing too, with Switch and Stop sharing |
+| Share both ways | While watching theirs, click **Share my screen too**. Your screen goes to every connected computer. You only see their screen; a LIVE tag in the bar shows you are sharing too |
+| Two shared screens | They show side by side. Click a name under the screens (or press 1, 2…; 0 for side by side) to view just one, or double-click a screen |
+| Change a screen's volume | Hover the screen and use its volume slider (click the speaker to mute). Shows when they shared with sound |
 | Full screen viewer | Double-click the shared screen, or click **Full screen** (Esc leaves) |
 
 ## Updates
