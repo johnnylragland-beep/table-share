@@ -7,6 +7,7 @@ const BLUE = '#5b8cff', AMBER = '#f5a524';
 const S = {
   settings: {}, state: { status: 'idle' }, platform: '', version: '',
   remoteSharing: false, wasConnected: false,
+  layout: (() => { try { return localStorage.shareLayout || 'split'; } catch { return 'split'; } })(),
   groups: new Map(),   // gid -> latest merged group info
   unread: 0,
 };
@@ -144,12 +145,22 @@ function renderMat() {
   const showViewer = S.remoteSharing && connected();
   $('#viewer').classList.toggle('hidden', !showViewer);
   $('#sharing').classList.toggle('hidden', !shareLink.sharing);
+  const both = shareLink.sharing && showViewer;
   $('#mat').classList.toggle('solo-share', shareLink.sharing && !showViewer);
+  $('#mat').classList.toggle('split', both && S.layout === 'split');
+  $('#btnShareBack').classList.toggle('hidden', shareLink.sharing);
+  $('#btnLayout').classList.toggle('hidden', !both);
+  $('#btnLayout').textContent = S.layout === 'split' ? 'Picture in picture' : 'Side by side';
+  $('#btnAskBack').classList.toggle('hidden', !(shareLink.sharing && !showViewer && connected()));
   idle.classList.toggle('hidden', showViewer || shareLink.sharing);
   idle.classList.toggle('searching', st.status === 'searching');
   $('#idleActions').classList.toggle('hidden', !connected());
   $('#idleOffline').classList.toggle('hidden', connected());
   $('#btnRejoin').classList.toggle('hidden', !(st.paused && st.target));
+  $('#btnRejoin').textContent = st.target ? `Connect to ${st.target}` : 'Connect';
+  $('#btnFind').textContent = st.paused && st.target ? 'Someone else…' : 'Connect to someone';
+  $('#btnFind').classList.toggle('primary', !(st.paused && st.target));
+  $('#btnRejoin').classList.toggle('primary', !!(st.paused && st.target));
   if (connected()) {
     $('#idleTitle').textContent = `Connected to ${st.peer.name}`;
     $('#idleText').textContent = 'Share your screen, chat, or minimize this window and drop files on the coffee table.';
@@ -157,14 +168,14 @@ function renderMat() {
     $('#idleTitle').textContent = 'Waiting for connection…';
     $('#idleText').textContent = `Waiting for ${st.target} to open Table Share. You'll connect automatically as soon as it does.`;
   } else if (st.paused && st.target) {
-    $('#idleTitle').textContent = 'Disconnected';
-    $('#idleText').textContent = `Click Reconnect to connect to ${st.target} again.`;
+    $('#idleTitle').textContent = S.wasConnected ? 'Disconnected' : 'Ready to connect';
+    $('#idleText').textContent = `Click Connect to connect to ${st.target}. If they connect first, you'll join automatically.`;
   } else {
     $('#idleTitle').textContent = 'Welcome to Table Share';
     $('#idleText').textContent = 'Choose who to connect to. You only need to do this once.';
   }
   $('#sharingText').textContent = connected() ? `Sharing your screen with ${peerName()}` : 'Your screen will be shared once connected';
-  $('#winScreenTitle').textContent = showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
+  $('#winScreenTitle').textContent = both ? `You & ${peerName()} — both sharing` : showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
 }
 
 function renderAll() { renderSeats(); renderMat(); }
@@ -451,6 +462,13 @@ async function beginShare(pick) {
 
 $('#btnShare').onclick = openSourcePicker;
 $('#btnSwitch').onclick = openSourcePicker;
+$('#btnShareBack').onclick = openSourcePicker;
+$('#btnLayout').onclick = () => {
+  S.layout = S.layout === 'split' ? 'pip' : 'split';
+  try { localStorage.shareLayout = S.layout; } catch {}
+  renderMat();
+};
+$('#btnAskBack').onclick = () => $('#btnAsk').click();
 $('#btnStop').onclick = () => { shareLink.stopShare(); };
 $('#btnAsk').onclick = () => {
   if (!connected()) return;
@@ -620,6 +638,7 @@ async function openSettings() {
   $('#sPort').value = s.port || 47820;
   $('#sFolder').value = s.downloadDir;
   $('#sAutostart').checked = !!s.autostart;
+  $('#sAutoConnect').checked = !!s.autoConnect;
   $('#sSounds').checked = s.sounds !== false;
   $('#verText').textContent = 'v' + S.version;
   renderTokens($('#sTokens'), s.avatar, t => saveSettings({ avatar: t }));
@@ -654,6 +673,7 @@ $('#btnPortSave').onclick = async () => {
 };
 $('#btnChooseFolder').onclick = async () => { const d = await api.invoke('choose-folder'); if (d) { S.settings.downloadDir = d; $('#sFolder').value = d; } };
 $('#sAutostart').onchange = e => saveSettings({ autostart: e.target.checked });
+$('#sAutoConnect').onchange = e => saveSettings({ autoConnect: e.target.checked });
 $('#sSounds').onchange = e => { Sounds.setEnabled(e.target.checked); saveSettings({ sounds: e.target.checked }); };
 $('#btnFirewall').onclick = fixFirewall;
 $('#btnFirewallBar').onclick = fixFirewall;

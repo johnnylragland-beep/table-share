@@ -85,7 +85,7 @@
           </div>
           <div class="idle-actions hidden" id="idleOffline">
             <button class="btn primary lg" id="btnFind">Connect to someone</button>
-            <button class="btn lg hidden" id="btnRejoin">Reconnect</button>
+            <button class="btn lg hidden" id="btnRejoin">Connect</button>
           </div>
         </div>
 
@@ -96,6 +96,8 @@
           </div>
           <div class="bar">
             <span class="bar-title" id="viewerTitle">Their screen</span>
+            <button class="btn sm primary" id="btnShareBack">Share my screen too</button>
+            <button class="btn sm hidden" id="btnLayout">Side by side</button>
             <button class="btn sm" id="btnZoom">Actual size</button>
             <button class="btn sm" id="btnFull">Full screen</button>
           </div>
@@ -106,6 +108,7 @@
           <div class="bar">
             <span class="live">LIVE</span>
             <span class="bar-title" id="sharingText">You're sharing your screen</span>
+            <button class="btn sm hidden" id="btnAskBack">See theirs too</button>
             <button class="btn sm" id="btnSwitch">Switch</button>
             <button class="btn danger sm" id="btnStop">Stop</button>
           </div>
@@ -221,6 +224,7 @@
         <div class="row"><input id="sFolder" readonly><button class="btn" id="btnChooseFolder">Change…</button></div>
       </label>
       <label class="toggle"><input type="checkbox" id="sAutostart"><span class="knob"></span> Start when the computer starts</label>
+      <label class="toggle"><input type="checkbox" id="sAutoConnect"><span class="knob"></span> Connect automatically when Table Share opens</label>
       <label class="toggle"><input type="checkbox" id="sSounds"><span class="knob"></span> Notification sounds</label>
       <div class="field hidden" id="fwField">Windows Firewall
         <div class="row"><span id="fwStatus" class="pill">checking…</span><button class="btn" id="btnFirewall">Allow connections</button></div>

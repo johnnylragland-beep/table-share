@@ -57,6 +57,7 @@ function loadSettings() {
     port: 47820,
     downloadDir: path.join(app.getPath('downloads'), 'Table Share'),
     autostart: false,
+    autoConnect: false,
     setupDone: false,
     sounds: true,
     connectMode: 'tailscale',
@@ -113,7 +114,8 @@ function startPeer() {
     toUI('peer-msg', m);
   });
   peer.start();
-  if (settings.peer) peer.setTarget(settings.peer);
+  // Don't connect on launch unless the user turned that on.
+  if (settings.peer) peer.setTarget(settings.peer, { dial: !!settings.autoConnect });
 }
 
 function createWindow() {
@@ -232,7 +234,7 @@ function setupIPC() {
     settings = { ...settings, ...patch };
     writeJSON('settings.json', settings);
     if (prev.name !== settings.name || prev.avatar !== settings.avatar) peer.sendProfile();
-    if (prev.peer !== settings.peer) peer.setTarget(settings.peer);
+    if (prev.peer !== settings.peer) peer.setTarget(settings.peer, { dial: !peer.paused });
     if (prev.autostart !== settings.autostart) applyAutostart();
     return settings;
   });

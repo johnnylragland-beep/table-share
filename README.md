@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/mai
 1. Open Table Share. The **Connect** window lists the devices on your Tailscale network.
 2. Click the other person's computer. Devices that already have Table Share open show a green check.
    No Tailscale? Use the **Direct IP** tab and type the other computer's IP address. On the same network use its local IP (192.168.x.x). Over the internet, the other side must forward TCP port 47820 on their router to that computer.
-3. That's all. Only **one** of you has to do this, because the other computer learns the address automatically. From then on, both apps reconnect by themselves whenever both are open.
+3. That's all. Only **one** of you has to do this, because the other computer learns the address automatically. After that, opening Table Share shows a **Connect to …** button. Click it (either of you) to connect; it doesn't connect on its own at startup unless you turn on *Connect automatically when Table Share opens* in Settings. Once connected, a dropped link reconnects by itself.
 
 Optional: in **Settings**, turn on *Start when the computer starts* so the app is always ready.
 On Windows, click **Allow** when the app asks about the firewall. This is a one-time step so the other person can reach you.
@@ -42,6 +42,7 @@ On Windows, click **Allow** when the app asks about the firewall. This is a one-
 | Find received files | Click **Received folder** (default: `Downloads/Table Share`) |
 | Show your screen | Click **Share my screen** and pick a screen or window |
 | See their screen | Click **Ask to see their screen** to send them a request |
+| Share both ways | While watching theirs, click **Share my screen too**. Both screens show side by side; **Picture in picture** switches the layout |
 | Full screen viewer | Double-click the shared screen, or click **Full screen** (Esc leaves) |
 
 ## Updates
@@ -65,4 +66,4 @@ npm start
 
 To test two copies on one PC, run `npm run dev:a` and `npm run dev:b`, then connect one to `127.0.0.1:47822`.
 
-How it works: each app listens on TCP port **47820** and also dials the saved partner, so whichever side is reachable wins. Chat, file transfer, and screen-share signalling share one WebSocket. The screen video itself is WebRTC, sent directly between Tailscale IPs. Nothing goes through a third-party server.
+How it works: each app listens on TCP port **47820** and dials the saved partner when you click Connect, so whichever side is reachable wins. Chat, file transfer, and screen-share signalling share one WebSocket. The screen video itself is WebRTC, sent directly between Tailscale IPs. Nothing goes through a third-party server.

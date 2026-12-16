@@ -100,9 +100,10 @@ class Peer extends EventEmitter {
     this.timer = setInterval(() => this._tick(), DIAL_EVERY_MS);
   }
 
-  setTarget(addr) {
+  // dial=false remembers the partner but waits for the user (or them) to connect.
+  setTarget(addr, { dial = true } = {}) {
     this.target = addr ? String(addr).trim() : null;
-    this.paused = false;
+    this.paused = !dial;
     // Drop a live link to someone else if the user picked a new partner.
     if (this.active && this.target) {
       const t = parseAddr(this.target, this.port);
@@ -110,7 +111,7 @@ class Peer extends EventEmitter {
       if (t && cur.outgoing && cur.addr !== t.host) this.active.close();
     }
     this._emitState();
-    this._dial();
+    if (dial) this._dial();
   }
 
   leave() {
