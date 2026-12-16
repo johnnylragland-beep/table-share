@@ -13,6 +13,16 @@ const WebSocket = require('ws');
 const CHUNK = 256 * 1024;
 const MAX_PAYLOAD = 8 * 1024 * 1024;
 const DIAL_EVERY_MS = 4000;
+const HIGH_WATER = 8 * 1024 * 1024;
+const LOW_WATER = 2 * 1024 * 1024;
+
+function drained(ws, below = LOW_WATER) {
+  return new Promise(resolve => {
+    const t = setInterval(() => {
+      if (ws.bufferedAmount <= below || ws.readyState !== WebSocket.OPEN) { clearInterval(t); resolve(); }
+    }, 8);
+  });
+}
 
 function parseAddr(addr, defPort) {
   let a = String(addr || '').trim().replace(/^wss?:\/\//, '').replace(/\/.*$/, '');
@@ -68,6 +78,8 @@ class Peer extends EventEmitter {
     this.dialing = false;
     this.incoming = new Map();
     this.outgoing = new Map();
+    this.groupsIn = new Map();
+    this.groupsOut = new Map();
     this.sendChain = Promise.resolve();
     this.listening = false;
   }
@@ -123,7 +135,9 @@ class Peer extends EventEmitter {
   _tick() {
     if (this.active) {
       const ws = this.active;
-      if (!ws._ts.alive) { ws.terminate(); return; }
+      // A busy transfer can delay pongs (the receiver pauses reading while its
+      // disk catches up), so only give up when nothing at all has moved.
+      if (!ws._ts.alive && Date.now() - ws._ts.act > 20000) { ws.terminate(); return; }
       ws._ts.alive = false;
       try { ws.ping(); } catch {}
     } else this._dial();
@@ -146,8 +160,8 @@ class Peer extends EventEmitter {
 
   // ---------- connection handling ----------
   _adopt(ws, outgoing, addr) {
-    ws._ts = { outgoing, addr, alive: true, hello: null, since: Date.now() };
-    ws.on('message', (data, isBinary) => this._onMessage(ws, data, isBinary));
+    ws._ts = { outgoing, addr, alive: true, hello: null, since: Date.now(), act: Date.now() };
+    ws.on('message', (data, isBinary) => { ws._ts.act = Date.now(); this._onMessage(ws, data, isBinary); });
     ws.on('close', () => this._onClose(ws));
     ws.on('error', () => {});
     ws.on('pong', () => { ws._ts.alive = true; });
@@ -185,14 +199,16 @@ class Peer extends EventEmitter {
     clearTimeout(ws._ts && ws._ts.helloTimer);
     if (ws !== this.active) return;
     this.active = null;
-    for (const [fid, f] of this.incoming) {
-      f.stream.destroy();
-      fsp.unlink(f.path).catch(() => {});
-      this.emit('file-failed', { fid, dir: 'in', name: f.name });
+    for (const f of this.incoming.values()) {
+      if (f.stream) f.stream.destroy();
+      if (f.path) fsp.unlink(f.path).catch(() => {});
     }
     this.incoming.clear();
-    for (const [fid, f] of this.outgoing) { f.aborted = true; this.emit('file-failed', { fid, dir: 'out', name: f.name }); }
     this.outgoing.clear();
+    for (const g of this.groupsIn.values()) this.emit('group', { gid: g.gid, dir: 'in', done: g.received, state: 'failed', path: g.path });
+    for (const g of this.groupsOut.values()) { g.aborted = true; this.emit('group', { gid: g.gid, dir: 'out', done: g.sent, state: 'failed', path: g.path }); }
+    this.groupsIn.clear();
+    this.groupsOut.clear();
     this.emit('disconnected');
     this._emitState();
   }
@@ -208,13 +224,10 @@ class Peer extends EventEmitter {
         Object.assign(ws._ts.hello, { name: msg.name, avatar: msg.avatar });
         return this._emitState();
       case 'chat': return this.emit('chat', { id: msg.id, text: String(msg.text || ''), ts: msg.ts || Date.now(), mine: false, from: ws._ts.hello.name });
+      case 'group-start': return this._onGroupStart(ws, msg);
       case 'file-start': return this._onFileStart(ws, msg);
       case 'file-end': return this._onFileEnd(ws, msg);
-      case 'file-ack': {
-        const f = this.outgoing.get(msg.fid);
-        if (f) { this.outgoing.delete(msg.fid); this.emit('file-done', { fid: msg.fid, dir: 'out', name: f.name, size: f.size, path: f.abs }); }
-        return;
-      }
+      case 'file-ack': return this._onFileAck(msg);
       default: return this.emit('message', msg);
     }
   }
@@ -235,24 +248,69 @@ class Peer extends EventEmitter {
   }
 
   // ---------- file transfer ----------
+  // Every top-level dropped path is one "group" (one card on the table).
+  // A folder is one group containing many files.
+
+  _groupProgress(g, dir, force) {
+    const now = Date.now();
+    if (!force && now - g.last < 150) return;
+    g.last = now;
+    this.emit('group', { gid: g.gid, dir, done: dir === 'in' ? g.received : g.sent, state: 'moving', path: g.path });
+  }
+
+  async _onGroupStart(ws, m) {
+    const p = ws._ts.hello;
+    const g = {
+      gid: String(m.gid), name: safeRel(m.name).split(path.sep).pop(), isDir: !!m.isDir,
+      count: Math.max(0, +m.count || 0), size: Math.max(0, +m.size || 0),
+      received: 0, filesDone: 0, last: 0, path: null,
+      owner: { id: p.id, name: p.name, avatar: p.avatar },
+    };
+    this.groupsIn.set(g.gid, g);
+    g.ready = (async () => {
+      if (g.isDir) {
+        g.path = await uniquePath(path.join(this.getDownloadDir(), g.name));
+        await fsp.mkdir(g.path, { recursive: true });
+      }
+    })().catch(() => {});
+    this.emit('group', {
+      gid: g.gid, dir: 'in', name: g.name, isDir: g.isDir, count: g.count, size: g.size, done: 0,
+      state: 'waiting', path: null, owner: g.owner, x: m.x, y: m.y, a: m.a,
+    });
+    await g.ready;
+    if (g.count === 0) this._groupDone(g, 'in');
+  }
+
+  _groupDone(g, dir) {
+    if (dir === 'in') this.groupsIn.delete(g.gid); else this.groupsOut.delete(g.gid);
+    this.emit('group', { gid: g.gid, dir, done: g.size, state: 'done', path: g.path, name: g.name, owner: g.owner });
+  }
+
   async _onFileStart(ws, m) {
-    const dir = this.getDownloadDir();
-    const rel = safeRel(m.rel || m.name);
-    const f = { name: path.basename(rel), size: +m.size || 0, received: 0, last: 0, path: null, stream: null, queue: [] , ended: false };
+    const g = this.groupsIn.get(String(m.gid));
+    const f = { size: +m.size || 0, received: 0, path: null, stream: null, queue: [], ended: false, g };
     this.incoming.set(m.fid, f);
     try {
-      const target = await uniquePath(path.join(dir, rel));
+      let target;
+      if (g) await g.ready;
+      if (g && g.isDir && g.path) {
+        const parts = safeRel(m.rel || m.name).split(path.sep);
+        parts[0] = path.basename(g.path); // the (possibly renamed) group folder
+        target = await uniquePath(path.join(path.dirname(g.path), ...parts));
+      } else {
+        target = await uniquePath(path.join(this.getDownloadDir(), safeRel(m.name)));
+        if (g) g.path = target;
+      }
       await fsp.mkdir(path.dirname(target), { recursive: true });
       f.path = target;
       f.stream = fs.createWriteStream(target);
-      f.stream.on('error', () => { this.incoming.delete(m.fid); this.emit('file-failed', { fid: m.fid, dir: 'in', name: f.name }); });
-      for (const c of f.queue) this._writeChunk(ws, f, c, m.fid);
+      f.stream.on('error', () => { this.incoming.delete(m.fid); if (g) this.emit('group', { gid: g.gid, dir: 'in', state: 'failed', done: g.received, path: g.path }); });
+      for (const c of f.queue) this._writeChunk(ws, f, c);
       f.queue = null;
-      this.emit('file-progress', { fid: m.fid, dir: 'in', name: f.name, size: f.size, done: f.received });
       if (f.ended) this._finishIncoming(ws, m.fid, f);
     } catch (e) {
       this.incoming.delete(m.fid);
-      this.emit('file-failed', { fid: m.fid, dir: 'in', name: f.name, error: String(e.message || e) });
+      if (g) this.emit('group', { gid: g.gid, dir: 'in', state: 'failed', done: g.received, path: g.path });
     }
   }
 
@@ -262,14 +320,26 @@ class Peer extends EventEmitter {
     const f = this.incoming.get(fid);
     if (!f) return;
     const data = buf.subarray(16);
-    if (f.queue) f.queue.push(data); else this._writeChunk(ws, f, data, fid);
+    if (f.queue) f.queue.push(data); else this._writeChunk(ws, f, data);
   }
 
-  _writeChunk(ws, f, data, fid) {
+  _writeChunk(ws, f, data) {
     f.received += data.length;
-    if (!f.stream.write(data)) { ws.pause(); f.stream.once('drain', () => ws.resume()); }
-    const now = Date.now();
-    if (now - f.last > 150) { f.last = now; this.emit('file-progress', { fid, dir: 'in', name: f.name, size: f.size, done: f.received }); }
+    if (!f.stream.write(data) && !ws._ts.paused) {
+      // Let the disk catch up. 'drain' never fires if the file is ended
+      // first, so also resume on finish/close.
+      ws._ts.paused = true;
+      ws.pause();
+      const st = f.stream;
+      const resume = () => {
+        st.off('drain', resume); st.off('finish', resume); st.off('close', resume);
+        if (ws._ts.paused) { ws._ts.paused = false; ws.resume(); }
+      };
+      st.on('drain', resume);
+      st.on('finish', resume);
+      st.on('close', resume);
+    }
+    if (f.g) { f.g.received += data.length; this._groupProgress(f.g, 'in'); }
   }
 
   _onFileEnd(ws, m) {
@@ -283,43 +353,79 @@ class Peer extends EventEmitter {
     f.stream.end(() => {
       this.incoming.delete(fid);
       this._sendOn(ws, { type: 'file-ack', fid });
-      this.emit('file-done', { fid, dir: 'in', name: f.name, size: f.received, path: f.path });
+      const g = f.g;
+      if (g && ++g.filesDone >= g.count) this._groupDone(g, 'in');
     });
   }
 
-  sendFiles(paths) {
-    this.sendChain = this.sendChain.then(async () => {
-      const files = await expandPaths(paths);
-      // Show every file in the tray right away as "waiting".
-      const jobs = files.map(file => ({ ...file, fid: crypto.randomBytes(16).toString('hex'), name: path.basename(file.rel) }));
-      for (const j of jobs) this.emit('file-progress', { fid: j.fid, dir: 'out', name: j.name, size: j.size, done: 0, waiting: true });
-      for (const j of jobs) await this._sendOne(j);
-    }).catch(() => {});
-    return this.sendChain;
+  _onFileAck(m) {
+    const o = this.outgoing.get(m.fid);
+    if (!o) return;
+    this.outgoing.delete(m.fid);
+    const g = o.g;
+    if (++g.acked >= g.count) this._groupDone(g, 'out');
   }
 
-  async _sendOne(j) {
+  // paths: absolute paths; opts.positions: [{x,y,a}] one per path (table coords).
+  async sendFiles(paths, opts = {}) {
     const ws = this.active;
-    if (!ws) { this.emit('file-failed', { fid: j.fid, dir: 'out', name: j.name }); return; }
-    const job = { name: j.name, size: j.size, abs: j.abs, aborted: false };
-    this.outgoing.set(j.fid, job);
-    const idBuf = Buffer.from(j.fid, 'hex');
-    this._sendOn(ws, { type: 'file-start', fid: j.fid, name: j.name, rel: j.rel, size: j.size });
-    let sent = 0, last = 0;
+    if (!ws) return [];
+    const p = this.getProfile();
+    const owner = { id: this.id, name: p.name, avatar: p.avatar };
+    const groups = [];
+    for (let i = 0; i < paths.length; i++) {
+      const abs = paths[i];
+      let st;
+      try { st = await fsp.stat(abs); } catch { continue; }
+      const files = await expandPaths([abs]);
+      const pos = (opts.positions || [])[i] || {};
+      const g = {
+        gid: crypto.randomBytes(8).toString('hex'), name: path.basename(abs), isDir: st.isDirectory(),
+        count: files.length, size: files.reduce((a, f) => a + f.size, 0), path: abs, files,
+        sent: 0, acked: 0, last: 0, aborted: false, owner,
+      };
+      groups.push(g);
+      this.groupsOut.set(g.gid, g);
+      const info = { gid: g.gid, name: g.name, isDir: g.isDir, count: g.count, size: g.size, x: pos.x, y: pos.y, a: pos.a };
+      this._sendOn(ws, { type: 'group-start', ...info });
+      this.emit('group', { ...info, dir: 'out', done: 0, state: 'waiting', path: abs, owner });
+      if (!g.count) this._groupDone(g, 'out');
+    }
+    this.sendChain = this.sendChain.then(async () => {
+      for (const g of groups) for (const f of g.files) { if (g.aborted) break; await this._sendOne(g, f); }
+    }).catch(() => {});
+    return groups.map(g => g.gid);
+  }
+
+  async _sendOne(g, file) {
+    const ws = this.active;
+    if (!ws || g.aborted) return;
+    const fid = crypto.randomBytes(16).toString('hex');
+    this.outgoing.set(fid, { g });
+    const idBuf = Buffer.from(fid, 'hex');
+    this._sendOn(ws, { type: 'file-start', fid, gid: g.gid, name: path.basename(file.rel), rel: file.rel, size: file.size });
     try {
-      const stream = fs.createReadStream(j.abs, { highWaterMark: CHUNK });
+      let err = null;
+      const sent = e => { if (e) err = e; else ws._ts.act = Date.now(); };
+      const stream = fs.createReadStream(file.abs, { highWaterMark: CHUNK });
       for await (const chunk of stream) {
-        if (job.aborted || ws !== this.active) { stream.destroy(); return; }
-        await new Promise((res, rej) => ws.send(Buffer.concat([idBuf, chunk]), { binary: true }, e => e ? rej(e) : res()));
-        sent += chunk.length;
-        const now = Date.now();
-        if (now - last > 150) { last = now; this.emit('file-progress', { fid: j.fid, dir: 'out', name: j.name, size: j.size, done: sent }); }
+        if (err) throw err;
+        if (g.aborted || ws !== this.active) { stream.destroy(); return; }
+        ws.send(Buffer.concat([idBuf, chunk]), { binary: true }, sent);
+        g.sent += chunk.length;
+        this._groupProgress(g, 'out');
+        // Keep a few MB in flight instead of waiting on every chunk.
+        if (ws.bufferedAmount > HIGH_WATER) await drained(ws);
       }
-      this.emit('file-progress', { fid: j.fid, dir: 'out', name: j.name, size: j.size, done: sent });
-      this._sendOn(ws, { type: 'file-end', fid: j.fid });
+      await drained(ws, 0);
+      if (err) throw err;
+      this._groupProgress(g, 'out', true);
+      this._sendOn(ws, { type: 'file-end', fid });
     } catch (e) {
-      this.outgoing.delete(j.fid);
-      this.emit('file-failed', { fid: j.fid, dir: 'out', name: j.name, error: String(e.message || e) });
+      this.outgoing.delete(fid);
+      g.aborted = true;
+      this.groupsOut.delete(g.gid);
+      this.emit('group', { gid: g.gid, dir: 'out', state: 'failed', done: g.sent, path: g.path });
     }
   }
 }

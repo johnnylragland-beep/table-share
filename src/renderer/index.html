@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>Table Share</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="table.css">
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +24,17 @@
     </div>
 
     <div class="tools">
+      <div class="dock" id="dock">
+        <button class="dock-pill on" id="dockScreen" data-win="winScreen" title="Show or hide the screen window">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Screen<span class="badge hidden" id="screenBadge"></span>
+        </button>
+        <button class="dock-pill on" id="dockChat" data-win="winChat" title="Show or hide the chat window">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>Chat<span class="badge hidden" id="chatBadge"></span>
+        </button>
+        <button class="dock-pill" id="dockTable" title="Show the coffee table (hides the windows)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="5" rx="1.5"/><path d="M6 12v7M18 12v7"/></svg>Table<span class="badge hidden" id="tableBadge"></span>
+        </button>
+      </div>
       <button class="icon-btn" id="btnConnect" title="Connect to someone">
         <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
       </button>
@@ -42,50 +54,72 @@
     <button class="btn sm" id="btnFirewallLater">Later</button>
   </div>
 
-  <main class="layout">
-    <section class="stage panel" id="mat">
-      <div class="idle" id="idle">
-        <div class="idle-art" aria-hidden="true">
-          <svg viewBox="0 0 120 80"><rect x="6" y="10" width="62" height="42" rx="6"/><rect x="52" y="28" width="62" height="42" rx="6"/></svg>
-        </div>
-        <h1 id="idleTitle">Starting…</h1>
-        <p id="idleText"></p>
-        <div class="idle-actions" id="idleActions">
-          <button class="btn primary lg" id="btnShare">Share my screen</button>
-          <button class="btn lg" id="btnAsk"><span id="askLabel">Ask to see their screen</span></button>
-        </div>
-        <div class="idle-actions hidden" id="idleOffline">
-          <button class="btn primary lg" id="btnFind">Connect to someone</button>
-          <button class="btn lg hidden" id="btnRejoin">Reconnect</button>
-        </div>
-      </div>
+  <main class="room" id="room">
+    <div id="tableRoot" class="table-root"></div>
 
-      <div class="viewer hidden" id="viewer">
-        <div class="viewer-frame" id="viewerFrame">
-          <video id="remoteVideo" autoplay playsinline></video>
-          <div class="viewer-wait" id="viewerWait"><div class="spinner"></div><span>Connecting to their screen…</span></div>
-        </div>
-        <div class="bar">
-          <span class="bar-title" id="viewerTitle">Their screen</span>
-          <button class="btn sm" id="btnZoom">Actual size</button>
-          <button class="btn sm" id="btnFull">Full screen</button>
-        </div>
-      </div>
+    <div class="table-toolbar" id="tableToolbar">
+      <button class="btn sm" id="btnPick" title="Pick files to put on the table">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Send files…</button>
+      <button class="btn sm" id="btnFolder" title="Open the folder where received files go">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Received folder</button>
+      <button class="btn sm" id="btnTidy" title="Line everything up neatly">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>Tidy up</button>
+    </div>
 
-      <div class="sharing hidden" id="sharing">
-        <video id="localVideo" autoplay playsinline muted></video>
-        <div class="bar">
-          <span class="live">LIVE</span>
-          <span class="bar-title" id="sharingText">You're sharing your screen</span>
-          <button class="btn sm" id="btnSwitch">Switch</button>
-          <button class="btn danger sm" id="btnStop">Stop</button>
+    <!-- screen window -->
+    <section class="win win-screen" id="winScreen">
+      <div class="win-head">
+        <span class="win-title" id="winScreenTitle">Screen</span>
+        <button class="win-min" data-min="winScreen" title="Minimize (shows the table)"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      </div>
+      <div class="win-body stage" id="mat">
+        <div class="idle" id="idle">
+          <div class="idle-art" aria-hidden="true">
+            <svg viewBox="0 0 120 80"><rect x="6" y="10" width="62" height="42" rx="6"/><rect x="52" y="28" width="62" height="42" rx="6"/></svg>
+          </div>
+          <h1 id="idleTitle">Starting…</h1>
+          <p id="idleText"></p>
+          <div class="idle-actions" id="idleActions">
+            <button class="btn primary lg" id="btnShare">Share my screen</button>
+            <button class="btn lg" id="btnAsk"><span id="askLabel">Ask to see their screen</span></button>
+          </div>
+          <div class="idle-actions hidden" id="idleOffline">
+            <button class="btn primary lg" id="btnFind">Connect to someone</button>
+            <button class="btn lg hidden" id="btnRejoin">Reconnect</button>
+          </div>
+        </div>
+
+        <div class="viewer hidden" id="viewer">
+          <div class="viewer-frame" id="viewerFrame">
+            <video id="remoteVideo" autoplay playsinline></video>
+            <div class="viewer-wait" id="viewerWait"><div class="spinner"></div><span>Connecting to their screen…</span></div>
+          </div>
+          <div class="bar">
+            <span class="bar-title" id="viewerTitle">Their screen</span>
+            <button class="btn sm" id="btnZoom">Actual size</button>
+            <button class="btn sm" id="btnFull">Full screen</button>
+          </div>
+        </div>
+
+        <div class="sharing hidden" id="sharing">
+          <video id="localVideo" autoplay playsinline muted></video>
+          <div class="bar">
+            <span class="live">LIVE</span>
+            <span class="bar-title" id="sharingText">You're sharing your screen</span>
+            <button class="btn sm" id="btnSwitch">Switch</button>
+            <button class="btn danger sm" id="btnStop">Stop</button>
+          </div>
         </div>
       </div>
     </section>
 
-    <aside class="side">
-      <section class="panel chat">
-        <div class="panel-head"><h2>Chat</h2></div>
+    <!-- chat window -->
+    <section class="win win-chat" id="winChat">
+      <div class="win-head">
+        <span class="win-title">Chat</span>
+        <button class="win-min" data-min="winChat" title="Minimize"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      </div>
+      <div class="win-body chat">
         <div class="chat-log" id="chatLog"></div>
         <form class="chat-form" id="chatForm">
           <textarea id="chatInput" rows="1" placeholder="Message…" maxlength="10000"></textarea>
@@ -93,28 +127,23 @@
             <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>
           </button>
         </form>
-      </section>
-
-      <section class="panel tray" id="tray">
-        <div class="panel-head">
-          <h2>Files</h2>
-          <div class="head-btns">
-            <button class="btn sm" id="btnPick">Send…</button>
-            <button class="btn sm" id="btnFolder">Open folder</button>
-          </div>
-        </div>
-        <div class="file-list" id="fileList"></div>
-        <div class="tray-empty" id="trayEmpty">Drop files or folders anywhere to send them.</div>
-      </section>
-    </aside>
+      </div>
+    </section>
   </main>
 
   <div class="overlay drop hidden" id="dropOverlay">
     <div class="drop-card">
       <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
-      <div class="drop-title">Drop to send to <span id="dropName">your partner</span></div>
+      <div class="drop-title">Drop to put it on the table for <span id="dropName">your partner</span></div>
       <div class="drop-sub">Files and folders both work</div>
     </div>
+  </div>
+
+  <div class="ctx hidden" id="ctxMenu">
+    <button data-act="open">Open</button>
+    <button data-act="folder">Show in folder</button>
+    <div class="ctx-sep"></div>
+    <button data-act="remove" class="ctx-danger">Remove from table</button>
   </div>
 
   <div class="overlay modal hidden" id="connectModal">
@@ -127,23 +156,49 @@
           <h3>You</h3>
           <label class="field">Name<input id="cName" maxlength="40" placeholder="e.g. Johnny"></label>
           <div class="field">Avatar<div class="tokens" id="cTokens"></div></div>
-          <div class="addr-card">
-            <div class="addr-title">This computer</div>
-            <div class="addr-line"><code id="myDns">…</code><button class="btn sm" data-copy="myDns">Copy</button></div>
-            <div class="addr-line"><code id="myIp">…</code><button class="btn sm" data-copy="myIp">Copy</button></div>
-            <div class="addr-hint">Only one side needs to connect; the other remembers automatically.</div>
-          </div>
         </div>
         <div class="col">
-          <h3>Devices on your Tailscale network <button class="btn sm" id="btnRefresh">Refresh</button></h3>
-          <div class="ts-warn hidden" id="tsWarn"></div>
-          <div class="chairs" id="chairs"></div>
-          <label class="field">Or enter a Tailscale name or IP
-            <div class="row">
-              <input id="cAddr" placeholder="e.g. dads-pc or 100.101.102.103">
-              <button class="btn primary" id="btnSit">Connect</button>
+          <div class="seg" id="modeSeg">
+            <button data-mode="tailscale" class="on">Tailscale</button>
+            <button data-mode="direct">Direct IP</button>
+          </div>
+
+          <div id="paneTailscale">
+            <div class="addr-card">
+              <div class="addr-title">This computer on Tailscale</div>
+              <div class="addr-line"><code id="myDns">…</code><button class="btn sm" data-copy="myDns">Copy</button></div>
+              <div class="addr-line"><code id="myIp">…</code><button class="btn sm" data-copy="myIp">Copy</button></div>
+              <div class="addr-hint">Only one side needs to connect; the other remembers automatically.</div>
             </div>
-          </label>
+            <h3 class="mt">Devices on your Tailscale network <button class="btn sm" id="btnRefresh">Refresh</button></h3>
+            <div class="ts-warn hidden" id="tsWarn"></div>
+            <div class="chairs" id="chairs"></div>
+            <label class="field">Or enter a Tailscale name or IP
+              <div class="row">
+                <input id="cAddr" placeholder="e.g. dads-pc or 100.101.102.103">
+                <button class="btn primary" id="btnSit">Connect</button>
+              </div>
+            </label>
+          </div>
+
+          <div id="paneDirect" class="hidden">
+            <div class="addr-card">
+              <div class="addr-title">This computer's addresses <span class="muted" id="myPort"></span></div>
+              <div id="localIps"><div class="muted">Loading…</div></div>
+              <div class="addr-hint">Only one side needs to connect; the other remembers automatically.</div>
+            </div>
+            <label class="field mt">Other computer's IP address (optionally :port)
+              <div class="row">
+                <input id="dAddr" placeholder="e.g. 192.168.1.50 or 203.0.113.7:47820">
+                <button class="btn primary" id="btnDirect">Connect</button>
+              </div>
+            </label>
+            <div class="hint-box">
+              <div><b>Same home network:</b> use the other computer's local IP (usually 192.168.x.x or 10.x.x.x).</div>
+              <div><b>Over the internet:</b> the other side must forward TCP port <span class="portNum">47820</span> on their router to that computer, and you use their public IP. Screen sharing may not get through some routers.</div>
+              <div class="muted">Tailscale is easier and works anywhere without router setup.</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -156,7 +211,11 @@
       <label class="field">Name<input id="sName" maxlength="40"></label>
       <div class="field">Avatar<div class="tokens" id="sTokens"></div></div>
       <label class="field">Connect to (Tailscale name or IP)
-        <div class="row"><input id="sPeer" placeholder="e.g. dads-pc"><button class="btn" id="btnPeerSave">Save</button></div>
+        <div class="row"><input id="sPeer" placeholder="e.g. dads-pc or 192.168.1.50"><button class="btn" id="btnPeerSave">Save</button></div>
+      </label>
+      <label class="field">Listening port
+        <div class="row"><input id="sPort" type="number" min="1024" max="65535" class="num"><button class="btn" id="btnPortSave">Save</button></div>
+        <span class="field-note">Default 47820. Restart Table Share to apply. Both computers should use the same port.</span>
       </label>
       <label class="field">Save received files to
         <div class="row"><input id="sFolder" readonly><button class="btn" id="btnChooseFolder">Change…</button></div>
@@ -170,7 +229,7 @@
         <div class="row"><span id="verText" class="pill">v1.0.0</span><span id="updState" class="muted"></span><button class="btn" id="btnCheck">Check now</button></div>
       </div>
       <div class="field">
-        <div class="row"><button class="btn" id="btnClearChat">Clear chat</button><button class="btn" id="btnClearFiles">Clear file list</button><button class="btn danger" id="btnLeave">Disconnect</button></div>
+        <div class="row"><button class="btn" id="btnClearChat">Clear chat</button><button class="btn" id="btnClearTable">Clear table</button><button class="btn danger" id="btnLeave">Disconnect</button></div>
       </div>
     </div>
   </div>
@@ -189,6 +248,7 @@
 
   <script src="sounds.js"></script>
   <script src="rtc.js"></script>
+  <script src="table.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,116 @@
+/* CoffeeTable: walnut coffee table + file cards */
+:where(.ct-root) { position: relative; }
+.ct-root { overflow: hidden; user-select: none; }
+.ct-table { position: absolute; }
+.ct-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+/* walnut top */
+.ct-wood {
+  position: absolute; inset: 0; border-radius: 56px;
+  background-color: #3b2416;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1000'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.0028 0.06' numOctaves='5' seed='4'/><feColorMatrix values='0 0 0 0 0.10  0 0 0 0 0.05  0 0 0 0 0.02  0 0 0 1.35 -0.42'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' seed='9'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    radial-gradient(ellipse 70% 60% at 45% 35%, rgba(255, 200, 150, .10), transparent 70%),
+    linear-gradient(170deg, #5a3720 0%, #4a2c19 45%, #3a2213 100%);
+  background-size: 1600px 1000px, 400px 400px, 100% 100%, 100% 100%;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 220, 180, .22),
+    inset 0 0 0 3px rgba(0, 0, 0, .35),
+    inset 0 0 0 38px rgba(0, 0, 0, .08),
+    inset 0 0 0 40px rgba(255, 210, 160, .05),
+    inset 0 -6px 18px rgba(0, 0, 0, .45),
+    0 30px 60px rgba(0, 0, 0, .55),
+    0 10px 20px rgba(0, 0, 0, .35);
+}
+/* bevel line where the rim meets the top */
+.ct-wood::after {
+  content: ""; position: absolute; inset: 38px; border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, .35), 0 1px 0 rgba(255, 215, 170, .10);
+  pointer-events: none;
+}
+
+.ct-stain {
+  position: absolute; left: 1180px; top: 700px; width: 150px; height: 150px; border-radius: 50%;
+  border: 7px solid rgba(40, 18, 6, .22);
+  box-shadow: inset 0 0 8px rgba(40, 18, 6, .18), 0 0 6px rgba(40, 18, 6, .12);
+  transform: rotate(18deg) scaleX(.97);
+  pointer-events: none;
+}
+.ct-stain::after { content: ""; position: absolute; inset: 14px 26px 30px 12px; border-radius: 50%; border-top: 3px solid rgba(40, 18, 6, .10); }
+
+/* coffee mug, seen from above */
+.ct-mug {
+  position: absolute; width: 124px; height: 124px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fbfbfa, #dcdad5 70%, #bdbab3);
+  box-shadow: 10px 16px 24px rgba(0, 0, 0, .5), inset -4px -6px 10px rgba(0, 0, 0, .15);
+  pointer-events: none;
+}
+.ct-mug::before { /* handle */
+  content: ""; position: absolute; right: -34px; top: 40px; width: 46px; height: 44px; border-radius: 22px;
+  border: 12px solid #d9d6d0; border-left: none; box-sizing: border-box;
+  box-shadow: 6px 8px 10px rgba(0, 0, 0, .3);
+}
+.ct-coffee {
+  position: absolute; inset: 14px; border-radius: 50%;
+  background: radial-gradient(circle at 42% 38%, #6b3e22, #3b1f0e 60%, #26130a);
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, .6);
+}
+.ct-coffee::after { content: ""; position: absolute; left: 26%; top: 22%; width: 26px; height: 10px; border-radius: 50%; background: rgba(255, 235, 210, .25); transform: rotate(-25deg); }
+
+/* cards */
+.ct-items { position: absolute; inset: 0; pointer-events: none; }
+.ct-item {
+  position: absolute; left: 0; top: 0; width: 120px; height: 150px;
+  transform-origin: 60px 75px; pointer-events: auto; touch-action: none; cursor: grab;
+  will-change: transform;
+}
+.ct-card {
+  --oc: #5b8cff; --hc: #5b8cff;
+  position: relative; width: 120px; height: 150px; zoom: 1.25; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(165deg, #1f232c, #171a21);
+  border: 1px solid #323844;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, .45), 0 2px 3px rgba(0, 0, 0, .35);
+  display: flex; flex-direction: column; align-items: center;
+  padding: 16px 10px 10px; color: #e7e9ee;
+  font: 12px/1.3 "Segoe UI Variable", "Segoe UI", Inter, system-ui, Ubuntu, sans-serif;
+  transition: transform .15s ease-out, box-shadow .15s ease-out;
+}
+.ct-stripe { position: absolute; left: 0; right: 0; top: 0; height: 5px; background: var(--oc); }
+.ct-icon {
+  width: 58px; height: 58px; border-radius: 12px; display: grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--oc) 18%, transparent); color: color-mix(in srgb, var(--oc) 60%, #fff);
+  font-weight: 800; font-size: 15px; letter-spacing: .5px; margin-bottom: 8px;
+}
+.ct-icon.dir svg { width: 34px; height: 34px; fill: color-mix(in srgb, var(--oc) 35%, transparent); stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.ct-name {
+  font-weight: 600; font-size: 12.5px; text-align: center; width: 100%;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+}
+.ct-meta { margin-top: auto; font-size: 11px; color: #8b93a3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ct-prog { display: none; width: 100%; height: 4px; border-radius: 2px; background: #262b35; margin-top: 5px; overflow: hidden; }
+.ct-prog i { display: block; height: 100%; width: 0; background: var(--oc); transition: width .2s; }
+.ct-waiting .ct-prog { display: block; }
+.ct-waiting .ct-card { opacity: .85; }
+.ct-failed .ct-card { border-color: rgba(240, 82, 82, .55); opacity: .6; }
+.ct-failed .ct-meta { color: #ff9b9b; }
+.ct-owner {
+  position: absolute; top: 9px; right: 7px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 14px; line-height: 1;
+  background: var(--oc); box-shadow: 0 0 0 2px #171a21, 0 2px 4px rgba(0, 0, 0, .4);
+}
+
+/* held: lift + glow in the holder's colour */
+.ct-item.ct-held { cursor: grabbing; }
+.ct-item.ct-held .ct-card {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px var(--hc), 0 0 22px color-mix(in srgb, var(--hc) 55%, transparent), 0 22px 40px rgba(0, 0, 0, .55);
+}
+
+/* drop-in */
+.ct-item.ct-drop .ct-card { animation: ct-drop .5s cubic-bezier(.2, .9, .3, 1.25); }
+@keyframes ct-drop {
+  0% { transform: scale(1.35) translateY(-30px); opacity: 0; box-shadow: 0 40px 60px rgba(0, 0, 0, .4); }
+  60% { opacity: 1; }
+  100% { transform: scale(1); }
+}

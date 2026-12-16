@@ -2,10 +2,13 @@
 const $ = s => document.querySelector(s);
 // window.api is provided by preload.js
 const TOKENS = ['🙂', '😎', '🤓', '🧔', '👨‍🦳', '👴', '🐻', '🦊', '🦉', '🐕', '🎣', '🛠️', '☕', '🎸', '🚀', '🌻'];
+const BLUE = '#5b8cff', AMBER = '#f5a524';
 
 const S = {
   settings: {}, state: { status: 'idle' }, platform: '', version: '',
-  files: new Map(), remoteSharing: false, wasConnected: false,
+  remoteSharing: false, wasConnected: false,
+  groups: new Map(),   // gid -> latest merged group info
+  unread: 0,
 };
 
 // ---------- helpers ----------
@@ -23,8 +26,17 @@ const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', min
 const fmtDay = ts => new Date(ts).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 const peerName = () => (S.state.peer && S.state.peer.name) || 'your partner';
 const connected = () => S.state.status === 'connected';
+const peerId = () => (S.state.peer && S.state.peer.id) || null;
+const isHost = () => !connected() || !peerId() || S.settings.id < peerId();
 
-function toast(text, { kind = 'info', icon, actions = [], timeout = 5000 } = {}) {
+function isTailscaleOrLocal(addr) {
+  const m = String(addr || '').replace(/^::ffff:/, '').match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!m) return /\.ts\.net$/i.test(addr || '') || addr === '::1';
+  const a = +m[1], b = +m[2];
+  return a === 127 || (a === 100 && b >= 64 && b <= 127);
+}
+
+function toast(text, { kind = 'info', actions = [], timeout = 5000 } = {}) {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.innerHTML = '<span class="t-text"></span>';
@@ -50,12 +62,52 @@ document.addEventListener('click', e => {
   const u = e.target.closest('[data-url]');
   if (u) { e.preventDefault(); api.invoke('open-url', u.dataset.url); }
   const cp = e.target.closest('[data-copy]');
-  if (cp) { navigator.clipboard.writeText($('#' + cp.dataset.copy).textContent.trim()); cp.textContent = 'Copied!'; setTimeout(() => (cp.textContent = 'Copy'), 1400); }
+  if (cp) {
+    const src = document.getElementById(cp.dataset.copy);
+    navigator.clipboard.writeText((src ? src.textContent : cp.dataset.copy).trim());
+    const old = cp.textContent; cp.textContent = 'Copied!'; setTimeout(() => (cp.textContent = old), 1400);
+  }
+  if (!e.target.closest('#ctxMenu')) hideCtx();
 });
 document.querySelectorAll('.overlay.modal').forEach(m => m.addEventListener('mousedown', e => { if (e.target === m) m.classList.add('hidden'); }));
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') document.querySelectorAll('.overlay.modal:not(.hidden)').forEach(m => m.classList.add('hidden'));
+  if (e.key === 'Escape') { document.querySelectorAll('.overlay.modal:not(.hidden)').forEach(m => m.classList.add('hidden')); hideCtx(); }
 });
+
+// ---------- windows & dock ----------
+const WINS = ['winScreen', 'winChat'];
+const isMin = id => $('#' + id).classList.contains('min');
+function setMin(id, min) {
+  $('#' + id).classList.toggle('min', min);
+  renderDock();
+}
+function renderDock() {
+  $('#dockScreen').classList.toggle('on', !isMin('winScreen'));
+  $('#dockChat').classList.toggle('on', !isMin('winChat'));
+  const allMin = WINS.every(isMin);
+  $('#dockTable').classList.toggle('on', allMin);
+  $('#room').classList.toggle('chat-min', isMin('winChat'));
+  // The toolbar shows only when the table is fully uncovered.
+  $('#room').classList.toggle('covered', !isMin('winScreen'));
+  if (!isMin('winChat')) { S.unread = 0; }
+  const cb = $('#chatBadge');
+  cb.textContent = S.unread > 9 ? '9+' : String(S.unread);
+  cb.classList.toggle('hidden', !S.unread);
+  if (allMin) $('#tableBadge').classList.add('hidden');
+  if (!isMin('winScreen')) $('#screenBadge').classList.add('hidden');
+  try { localStorage.winState = JSON.stringify({ winScreen: isMin('winScreen'), winChat: isMin('winChat') }); } catch {}
+}
+const tableCovered = () => !isMin('winScreen');
+function showTable() { WINS.forEach(id => setMin(id, true)); }
+function pulse(el) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+
+document.querySelectorAll('[data-min]').forEach(b => b.addEventListener('click', () => setMin(b.dataset.min, true)));
+$('#dockScreen').onclick = () => setMin('winScreen', !isMin('winScreen'));
+$('#dockChat').onclick = () => { setMin('winChat', !isMin('winChat')); if (!isMin('winChat')) $('#chatInput').focus(); };
+$('#dockTable').onclick = () => {
+  if (WINS.every(isMin)) WINS.forEach(id => setMin(id, false));
+  else showTable();
+};
 
 // ---------- header / status ----------
 function renderSeats() {
@@ -69,7 +121,7 @@ function renderSeats() {
     link.classList.add('on');
     $('#linkText').textContent = 'Connected';
     $('#peerName').textContent = st.peer.name;
-    $('#peerSub').textContent = st.peer.address || 'Connected';
+    $('#peerSub').textContent = st.peer.address || '';
     $('#peerEmoji').textContent = st.peer.avatar || '🙂';
     chip.classList.remove('empty');
   } else {
@@ -100,7 +152,7 @@ function renderMat() {
   $('#btnRejoin').classList.toggle('hidden', !(st.paused && st.target));
   if (connected()) {
     $('#idleTitle').textContent = `Connected to ${st.peer.name}`;
-    $('#idleText').textContent = 'Chat on the right, drop files anywhere to send them, or share your screen.';
+    $('#idleText').textContent = 'Share your screen, chat, or minimize this window and drop files on the coffee table.';
   } else if (st.status === 'searching') {
     $('#idleTitle').textContent = 'Waiting for connection…';
     $('#idleText').textContent = `Waiting for ${st.target} to open Table Share. You'll connect automatically as soon as it does.`;
@@ -112,13 +164,19 @@ function renderMat() {
     $('#idleText').textContent = 'Choose who to connect to. You only need to do this once.';
   }
   $('#sharingText').textContent = connected() ? `Sharing your screen with ${peerName()}` : 'Your screen will be shared once connected';
+  $('#winScreenTitle').textContent = showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
 }
 
 function renderAll() { renderSeats(); renderMat(); }
 
+function syncTableLink() {
+  table.setLink({ connected: connected(), host: isHost(), peerId: peerId() });
+}
+
 function onState(st) {
   const was = S.state.status;
   S.state = st;
+  syncTableLink();
   if (st.status === 'connected' && was !== 'connected') {
     Sounds.dice();
     const chip = $('#peerChip'); chip.classList.remove('pop'); void chip.offsetWidth; chip.classList.add('pop');
@@ -126,6 +184,7 @@ function onState(st) {
     S.wasConnected = true;
     if (shareLink.sharing) shareLink.offer().catch(() => {});
     closeModal('connectModal');
+    table.onConnected();
   }
   if (st.status !== 'connected' && was === 'connected') {
     Sounds.leave();
@@ -174,87 +233,163 @@ $('#chatForm').addEventListener('submit', async e => {
   addNote(m); Sounds.tick();
 });
 
-// ---------- files ----------
-function fileIcon(name) {
-  const ext = name.includes('.') ? name.split('.').pop() : '';
-  return (ext || 'file').slice(0, 4);
+function onChat(m) {
+  addNote(m);
+  Sounds.knock();
+  if (isMin('winChat')) { S.unread++; renderDock(); }
 }
 
-function renderFile(f) {
-  const prev = S.files.get(f.fid) || {};
-  f = { ...prev, ...f };
-  S.files.set(f.fid, f);
-  let el = document.querySelector(`[data-fid="${f.fid}"]`);
-  if (!el) {
-    el = document.createElement('div');
-    el.dataset.fid = f.fid;
-    el.innerHTML = `<div class="ficon"></div><div class="fmain"><div class="fname"></div><div class="fsub"></div><div class="fbar"><i></i></div></div><div class="fact"></div>`;
-    $('#fileList').prepend(el);
-    el.addEventListener('click', ev => {
-      const r = S.files.get(f.fid);
-      if (ev.target.closest('.fbtn')) { api.invoke('show-in-folder', r.path); return; }
-      if (r.state === 'done' && r.dir === 'in') api.invoke('open-path', r.path);
-    });
-  }
-  el.className = `fcard ${f.dir} ${f.state}`;
-  el.querySelector('.ficon').textContent = fileIcon(f.name);
-  el.querySelector('.fname').textContent = f.name;
-  el.title = f.dir === 'in' && f.state === 'done' ? 'Click to open' : f.name;
-  const pct = f.size ? Math.min(100, Math.round((f.done || 0) / f.size * 100)) : (f.state === 'done' ? 100 : 0);
-  el.querySelector('.fbar i').style.width = pct + '%';
-  const who = f.dir === 'in' ? `from ${peerName()}` : `to ${peerName()}`;
-  let sub;
-  switch (f.state) {
-    case 'waiting': sub = `Waiting… · ${fmtSize(f.size)}`; break;
-    case 'moving': sub = `${f.dir === 'in' ? 'Receiving' : 'Sending'} ${pct}% · ${fmtSize(f.done)} of ${fmtSize(f.size)}`; break;
-    case 'done': sub = `${fmtSize(f.size)} · ${f.dir === 'in' ? 'received' : 'sent'}${f.ts ? ' · ' + fmtTime(f.ts) : ''}`; break;
-    case 'failed': sub = 'Failed'; break;
-    default: sub = fmtSize(f.size);
-  }
-  el.querySelector('.fsub').textContent = `${f.dir === 'in' ? 'From ' + peerName() : 'To ' + peerName()} · ${sub}`;
-  el.querySelector('.fact').innerHTML = f.state === 'done' && f.path ? '<button class="fbtn" title="Show in folder"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>' : '';
-  $('#trayEmpty').classList.toggle('hidden', S.files.size > 0);
+// ---------- coffee table ----------
+function colorFor(ownerId) {
+  const me = S.settings.id, other = peerId();
+  if (other) return ownerId === (me < other ? me : other) ? BLUE : AMBER;
+  return ownerId === me ? BLUE : AMBER;
 }
 
-function onFile(f) {
-  const prev = S.files.get(f.fid);
-  renderFile(f);
-  if (f.state === 'done' && (!prev || prev.state !== 'done')) {
+let saveTimer = null;
+const table = new CoffeeTable($('#tableRoot'), {
+  send: msg => api.invoke('peer-send', msg),
+  myId: null, // filled in at init
+  colorFor,
+  onOpen: item => openItem(item),
+  onContextMenu: (item, x, y) => showCtx(item, x, y),
+  onChange: () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => api.invoke('table-save', table.serialize()), 1000);
+  },
+});
+
+function itemMeta(item) { return (item && (item.meta || item)) || {}; }
+function openItem(item) {
+  const m = itemMeta(item);
+  if (m.state === 'done' && m.path) api.invoke('open-path', m.path);
+  else if (m.state === 'failed') toast('This one didn\'t arrive. Ask them to drop it again.', { kind: 'error' });
+  else toast('Still on its way…', { timeout: 2500 });
+}
+
+// context menu
+let ctxItem = null;
+function showCtx(item, x, y) {
+  ctxItem = item;
+  const m = itemMeta(item);
+  const menu = $('#ctxMenu');
+  const ready = m.state === 'done' && !!m.path;
+  menu.querySelector('[data-act="open"]').disabled = !ready;
+  menu.querySelector('[data-act="folder"]').disabled = !m.path;
+  menu.classList.remove('hidden');
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+function hideCtx() { $('#ctxMenu').classList.add('hidden'); ctxItem = null; }
+$('#ctxMenu').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b || b.disabled || !ctxItem) return;
+  const m = itemMeta(ctxItem);
+  const id = m.id || ctxItem.id;
+  if (b.dataset.act === 'open') openItem(ctxItem);
+  if (b.dataset.act === 'folder') api.invoke('show-in-folder', m.path);
+  if (b.dataset.act === 'remove') table.removeItem(id, { broadcast: true });
+  hideCtx();
+});
+window.addEventListener('blur', hideCtx);
+
+// group (file transfer) events -> table items
+function onGroup(g) {
+  const prev = S.groups.get(g.gid);
+  const merged = { ...(prev || {}), ...g };
+  S.groups.set(g.gid, merged);
+  const patch = { id: g.gid };
+  for (const k of ['name', 'isDir', 'count', 'size', 'dir', 'state', 'done', 'path', 'owner', 'x', 'y', 'a']) if (g[k] !== undefined) patch[k] = g[k];
+  if (!prev && g.name !== undefined) table.addItem(patch);
+  else table.updateItem(g.gid, patch);
+
+  const wasDone = prev && prev.state === 'done';
+  if (g.state === 'done' && !wasDone && prev) {
     Sounds.slide();
-    if (f.dir === 'in') toast(`${peerName()} sent you ${f.name}`, { actions: [{ label: 'Open', primary: true, onClick: () => api.invoke('open-path', f.path) }, { label: 'Show in folder', onClick: () => api.invoke('show-in-folder', f.path) }] });
+    if (merged.dir === 'in') {
+      toast(`${peerName()} put ${merged.name} on the table`, {
+        actions: [
+          { label: 'Open', primary: true, onClick: () => api.invoke('open-path', merged.path) },
+          { label: 'Show in folder', onClick: () => api.invoke('show-in-folder', merged.path) },
+        ],
+      });
+      if (tableCovered()) { $('#tableBadge').classList.remove('hidden'); $('#tableBadge').classList.add('dot'); $('#tableBadge').textContent = ''; }
+    }
   }
-  if (f.state === 'failed' && (!prev || prev.state !== 'failed')) toast(`${f.name} failed to transfer.`, { kind: 'error' });
+  if (!prev && merged.dir === 'in') {
+    Sounds.slide();
+    if (tableCovered()) { $('#tableBadge').classList.remove('hidden'); $('#tableBadge').classList.add('dot'); $('#tableBadge').textContent = ''; pulse($('#dockTable')); }
+  }
+  if (g.state === 'failed' && !(prev && prev.state === 'failed')) toast(`${merged.name || 'A file'} didn't make it across.`, { kind: 'error' });
 }
 
-async function sendPaths(paths) {
+// positions for several dropped paths: a small fan around the drop point
+function fanPositions(n, x, y) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const off = (i - (n - 1) / 2);
+    out.push({ x: x + off * 46 + (Math.random() - .5) * 16, y: y + Math.abs(off) * 10 + (Math.random() - .5) * 16, a: off * 0.12 + (Math.random() - .5) * 0.2 });
+  }
+  return out;
+}
+
+function dropPoint(clientX, clientY) {
+  if (!tableCovered() && clientX != null) {
+    const p = table.clientToTable(clientX, clientY);
+    if (p && p.inside) return p;
+  }
+  // Covered or outside: somewhere near the middle of the table.
+  const c = $('#tableRoot').getBoundingClientRect();
+  const p = table.clientToTable(c.left + c.width / 2, c.top + c.height / 2) || { x: 800, y: 500 };
+  return { x: p.x + (Math.random() - .5) * 160, y: p.y + (Math.random() - .5) * 100 };
+}
+
+function afterDrop() {
+  Sounds.slide();
+  if (tableCovered()) {
+    pulse($('#dockTable'));
+    toast('On the table', { timeout: 3500, actions: [{ label: 'Show table', primary: true, onClick: showTable }] });
+  }
+}
+
+async function sendPaths(paths, clientX, clientY) {
   paths = paths.filter(Boolean);
   if (!paths.length) return;
-  if (!connected()) { toast('Not connected yet.', { kind: 'error' }); return; }
-  Sounds.slide();
-  await api.invoke('send-files', paths);
+  if (!connected()) { toast('Not connected yet. Connect first, then drop files on the table.', { kind: 'error' }); return; }
+  const p = dropPoint(clientX, clientY);
+  await api.invoke('send-files', paths, { positions: fanPositions(paths.length, p.x, p.y) });
+  afterDrop();
 }
 
-// Drag and drop anywhere on the window.
+// Drag and drop from the desktop, anywhere on the window.
 let dragDepth = 0;
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
-window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $('#dropOverlay').classList.remove('hidden'); $('#tray').classList.add('hot'); });
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $('#dropOverlay').classList.remove('hidden'); });
 window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = connected() ? 'copy' : 'none'; });
-window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('#dropOverlay').classList.add('hidden'); $('#tray').classList.remove('hot'); } });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('#dropOverlay').classList.add('hidden'); } });
 window.addEventListener('drop', e => {
   e.preventDefault();
-  dragDepth = 0; $('#dropOverlay').classList.add('hidden'); $('#tray').classList.remove('hot');
+  dragDepth = 0; $('#dropOverlay').classList.add('hidden');
   if (!hasFiles(e)) return;
-  sendPaths([...e.dataTransfer.files].map(f => api.pathForFile(f)));
+  sendPaths([...e.dataTransfer.files].map(f => api.pathForFile(f)), e.clientX, e.clientY);
 });
+
 $('#btnPick').onclick = async () => {
   if (!connected()) { toast('Not connected yet.', { kind: 'error' }); return; }
-  if (await api.invoke('choose-files')) Sounds.slide();
+  const p = dropPoint();
+  if (await api.invoke('choose-files', { x: p.x, y: p.y })) afterDrop();
 };
 $('#btnFolder').onclick = () => api.invoke('open-downloads');
+$('#btnTidy').onclick = () => table.tidy();
 
 // ---------- screen sharing ----------
 const shareLink = new ScreenLink({
   send: msg => api.invoke('peer-send', msg),
+  iceServers: () => {
+    const addr = S.state.peer && S.state.peer.address;
+    return addr && !isTailscaleOrLocal(addr) ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
+  },
   onRemoteStream: stream => {
     const v = $('#remoteVideo');
     v.srcObject = stream;
@@ -320,7 +455,7 @@ $('#btnStop').onclick = () => { shareLink.stopShare(); };
 $('#btnAsk').onclick = () => {
   if (!connected()) return;
   api.invoke('peer-send', { type: 'share-request' });
-  toast(`Asked ${peerName()} to show their screen…`, { icon: '👀', timeout: 3500 });
+  toast(`Asked ${peerName()} to show their screen…`, { timeout: 3500 });
 };
 $('#btnZoom').onclick = () => {
   const f = $('#viewerFrame');
@@ -330,35 +465,41 @@ $('#btnZoom').onclick = () => {
 $('#btnFull').onclick = () => { const f = $('#viewerFrame'); document.fullscreenElement ? document.exitFullscreen() : f.requestFullscreen(); };
 $('#viewerFrame').addEventListener('dblclick', () => $('#btnFull').click());
 
+function remoteShareBegan() {
+  S.remoteSharing = true;
+  $('#viewerTitle').textContent = `${peerName()}'s screen`;
+  $('#viewerWait').classList.remove('hidden');
+  if (isMin('winScreen')) setMin('winScreen', false);
+  renderMat();
+}
+
 function onPeerMsg(m) {
+  if (typeof m.type === 'string' && m.type.startsWith('table-')) { table.handleMessage(m); return; }
   switch (m.type) {
     case 'share-start':
-      S.remoteSharing = true;
-      $('#viewerTitle').textContent = `${peerName()}'s screen`;
-      $('#viewerWait').classList.remove('hidden');
+      remoteShareBegan();
       Sounds.slide();
-      renderMat();
       break;
     case 'share-stop':
       if (m.local) { S.remoteSharing = false; shareLink.closeRemote(); renderMat(); }
       else shareLink.handle(m);
       break;
     case 'rtc':
-      if (m.from === 'sharer' && !S.remoteSharing) { S.remoteSharing = true; $('#viewerWait').classList.remove('hidden'); renderMat(); }
+      if (m.from === 'sharer' && !S.remoteSharing) remoteShareBegan();
       shareLink.handle(m).catch(err => console.warn('rtc', err));
       break;
     case 'share-request':
       Sounds.knock();
       toast(`${peerName()} would like to see your screen`, {
-        icon: '👀', timeout: 30000,
+        timeout: 30000,
         actions: [
-          { label: 'Show my screen', primary: true, onClick: openSourcePicker },
+          { label: 'Show my screen', primary: true, onClick: () => { setMin('winScreen', false); openSourcePicker(); } },
           { label: 'Not now', onClick: () => api.invoke('peer-send', { type: 'share-decline' }) },
         ],
       });
       break;
     case 'share-decline':
-      toast(`${peerName()} said "not right now"`, { icon: '✋' });
+      toast(`${peerName()} said "not right now"`);
       break;
   }
 }
@@ -380,12 +521,42 @@ async function saveSettings(patch) {
   renderAll();
 }
 
+function setMode(mode, persist = true) {
+  mode = mode === 'direct' ? 'direct' : 'tailscale';
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#paneTailscale').classList.toggle('hidden', mode !== 'tailscale');
+  $('#paneDirect').classList.toggle('hidden', mode !== 'direct');
+  if (mode === 'tailscale') loadChairs(); else loadLocalIps();
+  if (persist && S.settings.connectMode !== mode) saveSettings({ connectMode: mode });
+}
+document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
 async function openConnect() {
   $('#cName').value = S.settings.name || '';
   $('#cAddr').value = S.settings.peer || '';
+  $('#dAddr').value = S.settings.peer && !/[a-z]/i.test(S.settings.peer.replace(/^\[.*\]/, '')) ? S.settings.peer : '';
   renderTokens($('#cTokens'), S.settings.avatar, t => saveSettings({ avatar: t }));
   openModal('connectModal');
-  loadChairs();
+  setMode(S.settings.connectMode || 'tailscale', false);
+}
+
+async function loadLocalIps() {
+  const port = S.settings.port || 47820;
+  $('#myPort').textContent = `· port ${port}`;
+  document.querySelectorAll('.portNum').forEach(el => (el.textContent = port));
+  const box = $('#localIps');
+  let ips = [];
+  try { ips = await api.invoke('local-ips'); } catch {}
+  box.innerHTML = '';
+  if (!ips.length) { box.innerHTML = '<div class="muted">No network addresses found.</div>'; return; }
+  ips.forEach((ip, i) => {
+    const row = document.createElement('div');
+    row.className = 'ip-row';
+    row.innerHTML = `<span><code id="lip${i}"></code><small></small></span><button class="btn sm" data-copy="lip${i}">Copy</button>`;
+    row.querySelector('code').textContent = ip.address;
+    row.querySelector('small').textContent = ip.name || '';
+    box.appendChild(row);
+  });
 }
 
 async function loadChairs() {
@@ -396,10 +567,10 @@ async function loadChairs() {
   $('#myIp').textContent = ts.self.ip || '(no Tailscale IP found)';
   const warn = $('#tsWarn');
   if (!ts.installed) {
-    warn.innerHTML = 'Tailscale doesn\'t seem to be installed. Install it on both computers and sign in with the same account (or share the device): <a href="#" data-url="https://tailscale.com/download">tailscale.com/download</a>';
+    warn.innerHTML = 'Tailscale doesn\'t seem to be installed. Install it on both computers (<a href="#" data-url="https://tailscale.com/download">tailscale.com/download</a>), or use the <b>Direct IP</b> tab instead.';
     warn.classList.remove('hidden');
   } else if (!ts.running) {
-    warn.textContent = `Tailscale is installed but not connected (${ts.state}). Open Tailscale and log in, then press "Look again".`;
+    warn.textContent = `Tailscale is installed but not connected (${ts.state}). Open Tailscale and log in, then press "Refresh" — or use the Direct IP tab.`;
     warn.classList.remove('hidden');
   } else warn.classList.add('hidden');
   box.innerHTML = '';
@@ -421,7 +592,7 @@ async function loadChairs() {
 
 async function sitWith(addr) {
   addr = String(addr || '').trim();
-  if (!addr) { toast('Type a Tailscale name or IP first.', { kind: 'error' }); return; }
+  if (!addr) { toast('Type a name or IP address first.', { kind: 'error' }); return; }
   const name = $('#cName').value.trim();
   if (name && name !== S.settings.name) await saveSettings({ name });
   S.settings = await api.invoke('connect', addr);
@@ -434,6 +605,8 @@ async function sitWith(addr) {
 $('#cName').addEventListener('change', () => saveSettings({ name: $('#cName').value.trim() || S.settings.name }));
 $('#btnSit').onclick = () => sitWith($('#cAddr').value);
 $('#cAddr').addEventListener('keydown', e => { if (e.key === 'Enter') sitWith($('#cAddr').value); });
+$('#btnDirect').onclick = () => sitWith($('#dAddr').value);
+$('#dAddr').addEventListener('keydown', e => { if (e.key === 'Enter') sitWith($('#dAddr').value); });
 $('#btnRefresh').onclick = loadChairs;
 $('#btnConnect').onclick = openConnect;
 $('#btnFind').onclick = openConnect;
@@ -444,6 +617,7 @@ async function openSettings() {
   const s = S.settings;
   $('#sName').value = s.name;
   $('#sPeer').value = s.peer || '';
+  $('#sPort').value = s.port || 47820;
   $('#sFolder').value = s.downloadDir;
   $('#sAutostart').checked = !!s.autostart;
   $('#sSounds').checked = s.sounds !== false;
@@ -464,14 +638,20 @@ function renderFirewall(fw) {
   $('#firewallBar').classList.toggle('hidden', !!fw.ok || localStorage.fwLater === '1');
 }
 async function fixFirewall() {
-  toast('Windows will ask for permission. Click “Yes”.', { icon: '🛡️' });
+  toast('Windows will ask for permission. Click “Yes”.');
   const fw = await api.invoke('firewall-fix');
   renderFirewall(fw);
-  if (fw.ok) toast('Firewall is set. Your partner can reach this computer now.', { icon: '✅' });
+  if (fw.ok) toast('Firewall is set. Your partner can reach this computer now.');
 }
 $('#btnSettings').onclick = openSettings;
 $('#sName').addEventListener('change', () => saveSettings({ name: $('#sName').value.trim() || S.settings.name }));
-$('#btnPeerSave').onclick = async () => { S.settings = await api.invoke('connect', $('#sPeer').value); renderAll(); toast('Saved.', { icon: '🪑', timeout: 2000 }); };
+$('#btnPeerSave').onclick = async () => { S.settings = await api.invoke('connect', $('#sPeer').value); renderAll(); toast('Saved.', { timeout: 2000 }); };
+$('#btnPortSave').onclick = async () => {
+  const port = Math.round(Number($('#sPort').value));
+  if (!(port >= 1024 && port <= 65535)) { toast('Pick a port between 1024 and 65535.', { kind: 'error' }); return; }
+  await saveSettings({ port });
+  toast(`Port set to ${port}. Restart Table Share to apply.`, { timeout: 5000 });
+};
 $('#btnChooseFolder').onclick = async () => { const d = await api.invoke('choose-folder'); if (d) { S.settings.downloadDir = d; $('#sFolder').value = d; } };
 $('#sAutostart').onchange = e => saveSettings({ autostart: e.target.checked });
 $('#sSounds').onchange = e => { Sounds.setEnabled(e.target.checked); saveSettings({ sounds: e.target.checked }); };
@@ -479,7 +659,7 @@ $('#btnFirewall').onclick = fixFirewall;
 $('#btnFirewallBar').onclick = fixFirewall;
 $('#btnFirewallLater').onclick = () => { localStorage.fwLater = '1'; $('#firewallBar').classList.add('hidden'); };
 $('#btnClearChat').onclick = async () => { await api.invoke('clear-chat'); chatEmpty(); };
-$('#btnClearFiles').onclick = async () => { await api.invoke('clear-files'); S.files.clear(); $('#fileList').innerHTML = ''; $('#trayEmpty').classList.remove('hidden'); };
+$('#btnClearTable').onclick = () => { table.clear({ broadcast: true }); S.groups.clear(); toast('Table cleared. Your files are still in the Received folder.', { timeout: 3500 }); };
 $('#btnLeave').onclick = async () => { await api.invoke('leave'); closeModal('settingsModal'); };
 $('#btnCheck').onclick = () => { $('#updState').textContent = 'Checking…'; api.invoke('update-check'); };
 
@@ -499,23 +679,31 @@ $('#btnUpdate').onclick = () => { if (shareLink.sharing) shareLink.stopShare(); 
 (async function init() {
   const d = await api.invoke('init');
   S.settings = d.settings; S.state = d.state; S.platform = d.platform; S.version = d.version;
+  table.myId = d.settings.id;
+  if (table.o) table.o.myId = d.settings.id;
   Sounds.setEnabled(d.settings.sounds !== false);
   document.body.classList.add('os-' + d.platform);
   if (d.chat.length) d.chat.forEach(m => addNote(m, { animate: false })); else chatEmpty();
-  d.files.forEach(f => renderFile(f));
-  $('#trayEmpty').classList.toggle('hidden', S.files.size > 0);
+  table.load(Array.isArray(d.table) ? d.table : []);
+  try {
+    const ws = JSON.parse(localStorage.winState || '{}');
+    WINS.forEach(id => $('#' + id).classList.toggle('min', !!ws[id]));
+  } catch {}
+  renderDock();
   S.wasConnected = d.state.status === 'connected';
+  syncTableLink();
   renderAll();
   onUpdate(d.update || {});
 
   api.on('state', onState);
   api.on('settings', s => { S.settings = s; renderAll(); });
-  api.on('chat', m => { addNote(m); Sounds.knock(); });
-  api.on('file', onFile);
+  api.on('chat', onChat);
+  api.on('group', onGroup);
   api.on('peer-msg', onPeerMsg);
   api.on('toast', t => toast(t.text, { kind: t.kind }));
   api.on('update', onUpdate);
 
+  if (d.state.status === 'connected') table.onConnected();
   if (!d.settings.peer && !d.settings.setupDone) openConnect();
   if (d.platform === 'win32' && d.packaged) renderFirewall(await api.invoke('firewall-status'));
 })();

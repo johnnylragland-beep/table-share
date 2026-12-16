@@ -26,7 +26,7 @@ let win = null;
 let peer = null;
 let settings = {};
 let chat = [];
-let files = [];
+let table = [];
 let pendingSource = null;
 let updateInfo = { state: 'idle' };
 
@@ -59,12 +59,13 @@ function loadSettings() {
     autostart: false,
     setupDone: false,
     sounds: true,
+    connectMode: 'tailscale',
     ...s,
   };
   if (arg('--port')) settings.port = +arg('--port');
   writeJSON('settings.json', settings);
   chat = readJSON('chat.json', []);
-  files = readJSON('files.json', []);
+  table = readJSON('table.json', []);
 }
 
 function toUI(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
@@ -77,12 +78,6 @@ function notify(title, body) {
 
 function peerName() { const s = peer.state(); return (s.peer && s.peer.name) || 'Your partner'; }
 
-function pushFile(f) {
-  files = files.filter(x => x.fid !== f.fid);
-  files.push(f);
-  if (files.length > 100) files = files.slice(-100);
-  writeJSON('files.json', files);
-}
 
 function startPeer() {
   peer = new Peer({
@@ -108,14 +103,10 @@ function startPeer() {
     toUI('chat', m);
     notify(m.from, m.text);
   });
-  peer.on('file-progress', f => toUI('file', { ...f, state: f.waiting ? 'waiting' : 'moving' }));
-  peer.on('file-done', f => {
-    const rec = { ...f, done: f.size, state: 'done', ts: Date.now() };
-    pushFile(rec);
-    toUI('file', rec);
-    if (f.dir === 'in') notify(peerName(), `Sent you a file: ${f.name}`);
+  peer.on('group', g => {
+    toUI('group', g);
+    if (g.dir === 'in' && g.state === 'done') notify(peerName(), `Put ${g.name} on the table`);
   });
-  peer.on('file-failed', f => toUI('file', { ...f, state: 'failed' }));
   peer.on('message', m => {
     if (m.type === 'share-request') notify(peerName(), 'Would like to see your screen');
     if (m.type === 'share-start') notify(peerName(), 'Started sharing their screen');
@@ -138,6 +129,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false, // keep table physics + sync running when minimized
     },
   });
   Menu.setApplicationMenu(null);
@@ -232,7 +224,7 @@ function fixFirewall() {
 // ---------- IPC ----------
 function setupIPC() {
   ipcMain.handle('init', () => ({
-    settings, state: peer.state(), chat, files, version: app.getVersion(), platform: process.platform,
+    settings, state: peer.state(), chat, table, version: app.getVersion(), platform: process.platform,
     update: updateInfo, packaged: app.isPackaged, profile: PROFILE,
   }));
   ipcMain.handle('save-settings', (_e, patch) => {
@@ -259,8 +251,19 @@ function setupIPC() {
     return m;
   });
   ipcMain.handle('clear-chat', () => { chat = []; writeJSON('chat.json', chat); });
-  ipcMain.handle('clear-files', () => { files = []; writeJSON('files.json', files); });
-  ipcMain.handle('send-files', (_e, paths) => { if (!peer.active) return false; peer.sendFiles(paths); return true; });
+  ipcMain.handle('table-save', (_e, items) => { if (Array.isArray(items)) { table = items.slice(0, 500); writeJSON('table.json', table); } });
+  ipcMain.handle('send-files', async (_e, paths, opts) => {
+    if (!peer.active || !Array.isArray(paths)) return false;
+    await peer.sendFiles(paths.filter(p => typeof p === 'string' && p), opts || {});
+    return true;
+  });
+  ipcMain.handle('local-ips', () => {
+    const out = [];
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      for (const a of list || []) if ((a.family === 'IPv4' || a.family === 4) && !a.internal) out.push({ name, address: a.address });
+    }
+    return out;
+  });
   ipcMain.handle('peer-send', (_e, msg) => peer.sendJSON(msg));
   ipcMain.handle('sources', async () => {
     const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 250 }, fetchWindowIcons: true });
@@ -288,10 +291,14 @@ function setupIPC() {
     settings.downloadDir = r.filePaths[0]; writeJSON('settings.json', settings);
     return settings.downloadDir;
   });
-  ipcMain.handle('choose-files', async () => {
+  ipcMain.handle('choose-files', async (_e, at) => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
     if (r.canceled || !r.filePaths.length || !peer.active) return false;
-    peer.sendFiles(r.filePaths); return true;
+    // Fan the cards out around the requested spot (table coords, 1600x1000).
+    const cx = at && Number.isFinite(at.x) ? at.x : 800, cy = at && Number.isFinite(at.y) ? at.y : 500;
+    const positions = r.filePaths.map((_, i) => ({ x: cx + (i - (r.filePaths.length - 1) / 2) * 70, y: cy + (i % 2) * 24, a: (Math.random() - 0.5) * 0.5 }));
+    await peer.sendFiles(r.filePaths, { positions });
+    return true;
   });
   ipcMain.handle('firewall-status', () => firewallStatus());
   ipcMain.handle('firewall-fix', () => fixFirewall());

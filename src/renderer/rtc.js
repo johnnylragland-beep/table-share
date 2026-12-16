@@ -1,8 +1,9 @@
 // Screen sharing over WebRTC. Signalling goes through the Table Share link.
 // One connection per direction: "send" carries my screen, "recv" theirs.
 class ScreenLink {
-  constructor({ send, onRemoteStream, onRemoteEnded, onRemoteProblem }) {
+  constructor({ send, onRemoteStream, onRemoteEnded, onRemoteProblem, iceServers }) {
     this.send = send;
+    this.iceServers = iceServers || (() => []);
     this.onRemoteStream = onRemoteStream;
     this.onRemoteEnded = onRemoteEnded;
     this.onRemoteProblem = onRemoteProblem || (() => {});
@@ -15,7 +16,10 @@ class ScreenLink {
   get sharing() { return !!this.localStream; }
 
   _newPC(role) {
-    const pc = new RTCPeerConnection({ iceServers: [] }); // Tailscale IPs reach each other directly
+    // Tailscale IPs reach each other directly; STUN helps on direct-IP links.
+    let servers = [];
+    try { servers = this.iceServers() || []; } catch {}
+    const pc = new RTCPeerConnection({ iceServers: servers });
     pc._q = [];
     pc.onicecandidate = e => { if (e.candidate) this.send({ type: 'rtc', from: role, candidate: e.candidate.toJSON() }); };
     return pc;

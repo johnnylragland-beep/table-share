@@ -1,10 +1,10 @@
 # Table Share
 
-A simple app for two people to connect over **Tailscale**: share your screen, drag and drop files, and chat. It runs on Windows and Linux and updates itself.
+A simple app for two people to connect over **Tailscale** (or a plain IP address): share your screen, chat, and pass files across a shared coffee table. It runs on Windows and Linux and updates itself.
 
 ## Install
 
-You need [Tailscale](https://tailscale.com/download) running on both computers, either on the same account or with the device shared.
+[Tailscale](https://tailscale.com/download) on both computers is the easiest way to connect (same account, or devices shared both ways). You can also connect by IP address on the same home network, or over the internet with port forwarding.
 
 **Windows**: download and run [Table-Share-Setup.exe](https://github.com/johnnylragland-beep/table-share/releases/latest/download/Table-Share-Setup.exe), or paste this into PowerShell:
 
@@ -24,6 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/mai
 
 1. Open Table Share. The **Connect** window lists the devices on your Tailscale network.
 2. Click the other person's computer. Devices that already have Table Share open show a green check.
+   No Tailscale? Use the **Direct IP** tab and type the other computer's IP address. On the same network use its local IP (192.168.x.x). Over the internet, the other side must forward TCP port 47820 on their router to that computer.
 3. That's all. Only **one** of you has to do this, because the other computer learns the address automatically. From then on, both apps reconnect by themselves whenever both are open.
 
 Optional: in **Settings**, turn on *Start when the computer starts* so the app is always ready.
@@ -34,8 +35,11 @@ On Windows, click **Allow** when the app asks about the firewall. This is a one-
 | To... | Do this |
 |---|---|
 | Chat | Type in the chat box and press **Enter** (Shift+Enter starts a new line) |
-| Send files or folders | Drag them anywhere onto the window, or click **Send…** |
-| Find received files | Click **Open folder** (default: `Downloads/Table Share`) |
+| See the coffee table | Click **Table** in the top bar, or minimize the Screen and Chat windows with **–** |
+| Send files or folders | Drag them onto the table (or anywhere), or click **Send files…** |
+| Move files around | Grab and fling the cards; the other person sees them move live |
+| Open a file | Double-click its card. Right-click for Show in folder / Remove from table |
+| Find received files | Click **Received folder** (default: `Downloads/Table Share`) |
 | Show your screen | Click **Share my screen** and pick a screen or window |
 | See their screen | Click **Ask to see their screen** to send them a request |
 | Full screen viewer | Double-click the shared screen, or click **Full screen** (Esc leaves) |
