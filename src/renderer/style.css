@@ -210,23 +210,15 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .live { font-size: 11px; font-weight: 700; letter-spacing: .8px; padding: 3px 7px; border-radius: 6px; background: var(--red); color: #fff; }
 
 .sharing {
-  position: absolute; right: 16px; bottom: 16px; width: 300px; z-index: 3;
-  border-radius: 12px; overflow: hidden; border: 1px solid var(--line-2);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, .5); display: flex; flex-direction: column; background: #000;
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 30px;
+  background: radial-gradient(ellipse 60% 50% at 50% 40%, rgba(240, 82, 82, .07), transparent 70%);
 }
-.sharing video { width: 100%; aspect-ratio: 16/10; object-fit: contain; display: block; }
-.sharing .bar { padding: 8px; }
-.sharing .bar-title { font-size: 12.5px; }
-.stage.solo-share .sharing { inset: 0; width: auto; border: 0; border-radius: 0; box-shadow: none; }
-.stage.solo-share .sharing video { flex: 1; min-height: 0; aspect-ratio: auto; }
-.stage.solo-share .sharing .bar { padding: 10px 12px; }
-.stage.solo-share .sharing .bar-title { font-size: 14.5px; }
-/* both sharing, side by side */
-.stage.split .viewer { right: 50%; }
-.stage.split .sharing { inset: 0 0 0 50%; width: auto; border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; }
-.stage.split .sharing video { flex: 1; min-height: 0; aspect-ratio: auto; }
-.stage.split .sharing .bar { padding: 10px 12px; }
-.stage.split .sharing .bar-title { font-size: 14.5px; }
+.sharing-art svg { width: 84px; height: 84px; fill: none; stroke: var(--red); stroke-width: 1.6; stroke-linecap: round; margin-bottom: 14px; animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
+.sharing h1 { margin: 14px 0 6px; font-size: 24px; font-weight: 650; }
+.sharing p { margin: 0 0 24px; font-size: 14.5px; }
+#viewerLive { white-space: nowrap; }
 
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-log { flex: 1; overflow-y: auto; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 4px; user-select: text; }

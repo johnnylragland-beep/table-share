@@ -42,7 +42,7 @@ On Windows, click **Allow** when the app asks about the firewall. This is a one-
 | Find received files | Click **Received folder** (default: `Downloads/Table Share`) |
 | Show your screen | Click **Share my screen** and pick a screen or window |
 | See their screen | Click **Ask to see their screen** to send them a request |
-| Share both ways | While watching theirs, click **Share my screen too**. Both screens show side by side; **Picture in picture** switches the layout |
+| Share both ways | While watching theirs, click **Share my screen too**. You only see their screen; a LIVE tag in the bar shows you are sharing too, with Switch and Stop sharing |
 | Full screen viewer | Double-click the shared screen, or click **Full screen** (Esc leaves) |
 
 ## Updates

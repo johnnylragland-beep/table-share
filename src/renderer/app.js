@@ -7,7 +7,6 @@ const BLUE = '#5b8cff', AMBER = '#f5a524';
 const S = {
   settings: {}, state: { status: 'idle' }, platform: '', version: '',
   remoteSharing: false, wasConnected: false,
-  layout: (() => { try { return localStorage.shareLayout || 'split'; } catch { return 'split'; } })(),
   groups: new Map(),   // gid -> latest merged group info
   unread: 0,
 };
@@ -144,13 +143,12 @@ function renderMat() {
   const idle = $('#idle');
   const showViewer = S.remoteSharing && connected();
   $('#viewer').classList.toggle('hidden', !showViewer);
-  $('#sharing').classList.toggle('hidden', !shareLink.sharing);
+  $('#sharing').classList.toggle('hidden', !shareLink.sharing || showViewer);
   const both = shareLink.sharing && showViewer;
-  $('#mat').classList.toggle('solo-share', shareLink.sharing && !showViewer);
-  $('#mat').classList.toggle('split', both && S.layout === 'split');
+
   $('#btnShareBack').classList.toggle('hidden', shareLink.sharing);
-  $('#btnLayout').classList.toggle('hidden', !both);
-  $('#btnLayout').textContent = S.layout === 'split' ? 'Picture in picture' : 'Side by side';
+  for (const id of ['#viewerLive', '#btnSwitch2', '#btnStop2']) $(id).classList.toggle('hidden', !both);
+  $('#sharingSource').textContent = shareLink.pick && shareLink.pick.name ? `Showing: ${shareLink.pick.name}` : '';
   $('#btnAskBack').classList.toggle('hidden', !(shareLink.sharing && !showViewer && connected()));
   idle.classList.toggle('hidden', showViewer || shareLink.sharing);
   idle.classList.toggle('searching', st.status === 'searching');
@@ -175,7 +173,7 @@ function renderMat() {
     $('#idleText').textContent = 'Choose who to connect to. You only need to do this once.';
   }
   $('#sharingText').textContent = connected() ? `Sharing your screen with ${peerName()}` : 'Your screen will be shared once connected';
-  $('#winScreenTitle').textContent = both ? `You & ${peerName()} — both sharing` : showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
+  $('#winScreenTitle').textContent = both ? `${peerName()}'s screen · you're sharing too` : showViewer ? `${peerName()}'s screen` : (shareLink.sharing ? 'Sharing your screen' : 'Screen');
 }
 
 function renderAll() { renderSeats(); renderMat(); }
@@ -416,7 +414,7 @@ const shareLink = new ScreenLink({
   },
   onRemoteProblem: () => toast('The picture couldn\'t get through. If this keeps happening, use “Allow connections” in Settings on both computers.', { kind: 'error', timeout: 9000 }),
 });
-shareLink.onLocalEnded = () => { $('#localVideo').srcObject = null; renderMat(); };
+shareLink.onLocalEnded = () => renderMat();
 
 async function openSourcePicker() {
   if (!connected()) { toast('Not connected yet.', { kind: 'error' }); return; }
@@ -452,8 +450,7 @@ async function beginShare(pick) {
   closeModal('sourceModal');
   pick.audio = S.platform === 'win32' && $('#shareAudio').checked;
   try {
-    const stream = await shareLink.startShare(pick);
-    $('#localVideo').srcObject = stream;
+    await shareLink.startShare(pick);
     renderMat();
   } catch (e) {
     toast('Couldn\'t start sharing: ' + (e.message || e), { kind: 'error' });
@@ -463,11 +460,8 @@ async function beginShare(pick) {
 $('#btnShare').onclick = openSourcePicker;
 $('#btnSwitch').onclick = openSourcePicker;
 $('#btnShareBack').onclick = openSourcePicker;
-$('#btnLayout').onclick = () => {
-  S.layout = S.layout === 'split' ? 'pip' : 'split';
-  try { localStorage.shareLayout = S.layout; } catch {}
-  renderMat();
-};
+$('#btnSwitch2').onclick = openSourcePicker;
+$('#btnStop2').onclick = () => { shareLink.stopShare(); };
 $('#btnAskBack').onclick = () => $('#btnAsk').click();
 $('#btnStop').onclick = () => { shareLink.stopShare(); };
 $('#btnAsk').onclick = () => {
