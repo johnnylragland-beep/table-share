@@ -28,6 +28,7 @@ let settings = {};
 let chat = [];
 let tables = {}; // partner id -> { items, removed }
 let pendingSource = null;
+const requests = new Map(); // partner id -> connection request waiting for Allow/Cancel
 let updateInfo = { state: 'idle' };
 
 const userFile = n => path.join(app.getPath('userData'), n);
@@ -104,11 +105,12 @@ function startPeer() {
   });
   peer.on('disconnected', d => toUI('peer-msg', { type: 'share-stop', local: true, peer: d.id }));
   peer.on('request', r => {
+    requests.set(r.id, r); // kept so a window that's still loading can show it
     toUI('conn-request', r);
     notify('Table Share', `${r.name} wants to connect`);
     if (win) { if (win.isMinimized()) win.restore(); win.show(); }
   });
-  peer.on('request-gone', r => toUI('conn-request-gone', r));
+  peer.on('request-gone', r => { requests.delete(r.id); toUI('conn-request-gone', r); });
   peer.on('declined', m => toUI('toast', { kind: 'error', text: `${m.name || 'They'} didn't accept the connection.` }));
   let lastBusy = 0; // the dialler retries every few seconds; don't repeat the toast
   peer.on('busy', m => {
@@ -244,7 +246,7 @@ function fixFirewall() {
 function setupIPC() {
   ipcMain.handle('init', () => ({
     settings, state: peer.state(), chat, tables, version: app.getVersion(), platform: process.platform,
-    update: updateInfo, packaged: app.isPackaged, profile: PROFILE,
+    update: updateInfo, packaged: app.isPackaged, profile: PROFILE, requests: [...requests.values()],
   }));
   ipcMain.handle('save-settings', (_e, patch) => {
     const prev = { ...settings };
@@ -263,7 +265,7 @@ function setupIPC() {
     return settings;
   });
   ipcMain.handle('leave', (_e, id) => peer.leave(typeof id === 'string' ? id : undefined));
-  ipcMain.handle('answer-request', (_e, id, allow) => peer.answer(id, !!allow));
+  ipcMain.handle('answer-request', (_e, id, allow) => { requests.delete(id); peer.answer(id, !!allow); });
   ipcMain.handle('rejoin', () => peer.setTarget(settings.peer));
   ipcMain.handle('chat', (_e, text) => {
     const m = peer.sendChat(text);
@@ -299,7 +301,8 @@ function setupIPC() {
   ipcMain.handle('sources', async () => {
     const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 250 }, fetchWindowIcons: true });
     return list.filter(s => s.name !== 'Table Share' && !s.name.startsWith('Table Share (')).map(s => ({
-      id: s.id, name: s.name, screen: s.id.startsWith('screen'),
+      // Wayland (PipeWire) hands back one unnamed source: what the system picker chose.
+      id: s.id, name: s.name.trim() || 'Entire screen', screen: s.id.startsWith('screen') || !s.name.trim(),
       thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
       icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
     }));

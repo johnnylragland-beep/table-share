@@ -139,6 +139,7 @@ class Peer extends EventEmitter {
     if (!ws) return;
     this.pending.delete(id);
     clearTimeout(ws._ts.askTimer);
+    this.emit('request-gone', { id });
     if (!allow) { this._sendOn(ws, { type: 'declined', name: this.getProfile().name }); ws.close(1000, 'declined'); return; }
     this._sendHello(ws);
     this._establish(ws);

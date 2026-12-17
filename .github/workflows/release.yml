@@ -1,4 +1,4 @@
-# Builds the Windows installer and Linux AppImage and publishes them as a
+# Builds the Windows installer and Linux AppImages (x64 + ARM64) and publishes them as a
 # GitHub Release whenever a version tag (v1.2.3) is pushed. Installed apps
 # check these releases and update themselves.
 name: Release
@@ -40,3 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --publish always
+      # Raspberry Pi and other ARM64 Linux. Own file name so the x64 AppImage keeps
+      # its name; the updater reads latest-linux-arm64.yml on these machines.
+      - name: Build and publish Linux ARM64
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --linux AppImage --arm64 --publish always '-c.linux.artifactName=Table-Share-arm64.${ext}'

@@ -8,15 +8,22 @@ APP="$DIR/Table-Share.AppImage"
 ICON="$DIR/icon.png"
 DESKTOP="$HOME/.local/share/applications/table-share.desktop"
 
+case "$(uname -m)" in
+  x86_64|amd64) FILE="Table-Share.AppImage" ;;
+  aarch64|arm64) FILE="Table-Share-arm64.AppImage" ;;   # Raspberry Pi 4/5 (64-bit OS)
+  *) echo "Sorry, Table Share doesn't support this processor ($(uname -m)) yet. A 64-bit OS is needed on a Raspberry Pi."; exit 1 ;;
+esac
+
 echo "==> Downloading Table Share..."
 mkdir -p "$DIR" "$(dirname "$DESKTOP")" "$HOME/.local/bin"
-curl -fL --progress-bar "https://github.com/$REPO/releases/latest/download/Table-Share.AppImage" -o "$APP.tmp"
+curl -fL --progress-bar "https://github.com/$REPO/releases/latest/download/$FILE" -o "$APP.tmp"
 mv "$APP.tmp" "$APP"
 chmod +x "$APP"
 curl -fsSL "https://raw.githubusercontent.com/$REPO/main/build/icon.png" -o "$ICON" || true
 
 # AppImages need FUSE 2; newer Ubuntu/Debian/Mint ship without it.
-if ! ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; then
+# (ldconfig lives in /sbin, which isn't on a normal user's PATH on Debian.)
+if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libfuse.so.2'; then
   echo "==> Installing libfuse2 (needed to run AppImages, may ask for your password)..."
   if command -v apt-get >/dev/null; then
     sudo apt-get update -qq && (sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2)
@@ -24,6 +31,15 @@ if ! ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; then
   elif command -v pacman >/dev/null; then sudo pacman -S --noconfirm fuse2
   elif command -v zypper >/dev/null; then sudo zypper install -y libfuse2
   else echo "   Please install FUSE 2 (libfuse2) with your package manager."; fi
+fi
+
+# Avatars are emoji; Raspberry Pi OS and some minimal installs have no emoji font.
+if command -v fc-list >/dev/null && ! fc-list 2>/dev/null | grep -qi 'emoji'; then
+  echo "==> Installing an emoji font (may ask for your password)..."
+  if command -v apt-get >/dev/null; then sudo apt-get install -y fonts-noto-color-emoji || true
+  elif command -v dnf >/dev/null; then sudo dnf install -y google-noto-emoji-color-fonts || true
+  elif command -v pacman >/dev/null; then sudo pacman -S --noconfirm noto-fonts-emoji || true
+  fi
 fi
 
 cat > "$DESKTOP" <<EOF

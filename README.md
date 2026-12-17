@@ -14,7 +14,7 @@ irm https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/insta
 
 Windows may show a "Windows protected your PC" warning because the app isn't code-signed. Click **More info → Run anyway**.
 
-**Linux** (Ubuntu, Mint, Debian, Fedora, Arch...): paste this into a terminal:
+**Linux** (Ubuntu, Mint, Debian, Fedora, Arch, Raspberry Pi 4/5 with 64-bit OS...): paste this into a terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/install/install.sh | bash
@@ -59,7 +59,7 @@ To publish a new version (maintainer):
 .\release.ps1
 ```
 
-This bumps the version and pushes a tag. GitHub Actions then builds the Windows installer and Linux AppImage and publishes them as a release.
+This bumps the version and pushes a tag. GitHub Actions then builds the Windows installer and Linux AppImages (x64 and ARM64 for Raspberry Pi) and publishes them as a release.
 
 ## Development
 

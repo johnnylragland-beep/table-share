@@ -999,6 +999,7 @@ $('#btnUpdate').onclick = () => { stopShare(); api.invoke('update-install'); };
   api.on('peer-msg', onPeerMsg);
   api.on('conn-request', onConnRequest);
   api.on('conn-request-gone', onConnRequestGone);
+  for (const r of d.requests || []) onConnRequest(r);
   api.on('toast', t => toast(t.text, { kind: t.kind }));
   api.on('update', onUpdate);
 
