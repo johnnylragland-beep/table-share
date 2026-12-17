@@ -162,8 +162,8 @@ function renderMat() {
   $('#idleOffline').classList.toggle('hidden', connected());
   const canRejoin = !!(st.paused && st.target);
   $('#btnRejoin').classList.toggle('hidden', !canRejoin);
-  $('#btnRejoin').textContent = st.target ? `Connect to ${st.target}` : 'Connect';
-  $('#btnFind').textContent = canRejoin ? 'Someone else…' : 'Connect to someone';
+  $('#btnRejoin').textContent = 'Connect';
+  $('#btnFind').textContent = canRejoin ? 'Someone else' : 'Connect to someone';
   $('#btnFind').classList.toggle('primary', !canRejoin);
   $('#btnRejoin').classList.toggle('primary', canRejoin);
   if (connected()) {
@@ -177,7 +177,7 @@ function renderMat() {
     $('#idleText').textContent = `Waiting for ${st.target} to open Table Share. You'll connect automatically as soon as it does.`;
   } else if (canRejoin) {
     $('#idleTitle').textContent = S.wasConnected ? 'Disconnected' : 'Ready to connect';
-    $('#idleText').textContent = `Click Connect to connect to ${st.target}. If they connect first, you'll be asked to allow it.`;
+    $('#idleText').textContent = `Connect to ${st.target}. If they connect first, you'll be asked to allow it.`;
   } else {
     $('#idleTitle').textContent = 'Welcome to Table Share';
     $('#idleText').textContent = 'Choose who to connect to. You only need to do this once.';
