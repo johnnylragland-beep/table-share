@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { Peer } = require('./peer');
 const tailscale = require('./tailscale');
+const UPDATE_URL = 'http://100.70.228.119/johnnylragland-beep/table-share/'; // ubserver, over Tailscale
 
 // Let WebRTC use real Tailscale IPs instead of hiding them behind mDNS names.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
@@ -185,6 +186,8 @@ function setupUpdater() {
   if (process.platform === 'linux' && !process.env.APPIMAGE) return;
   let autoUpdater;
   try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
+  // Releases are still built on GitHub; ubserver copies each one and serves it over Tailscale.
+  autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL });
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   const set = s => { updateInfo = s; toUI('update', s); };

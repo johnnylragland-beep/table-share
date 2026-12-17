@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Table Share installer for Linux.
-# Run:  curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/install/install.sh | bash
+# Run:  curl -fsSL http://100.70.228.119/johnnylragland-beep/table-share/install.sh | bash
 set -e
-REPO="johnnylragland-beep/table-share"
+URL="http://100.70.228.119/johnnylragland-beep/table-share"  # ubserver, over Tailscale
 DIR="$HOME/.local/share/table-share"
 APP="$DIR/Table-Share.AppImage"
 ICON="$DIR/icon.png"
@@ -16,10 +16,10 @@ esac
 
 echo "==> Downloading Table Share..."
 mkdir -p "$DIR" "$(dirname "$DESKTOP")" "$HOME/.local/bin"
-curl -fL --progress-bar "https://github.com/$REPO/releases/latest/download/$FILE" -o "$APP.tmp"
+curl -fL --progress-bar "$URL/$FILE" -o "$APP.tmp"
 mv "$APP.tmp" "$APP"
 chmod +x "$APP"
-curl -fsSL "https://raw.githubusercontent.com/$REPO/main/build/icon.png" -o "$ICON" || true
+curl -fsSL "$URL/icon.png" -o "$ICON" || true
 
 # AppImages need FUSE 2; newer Ubuntu/Debian/Mint ship without it.
 # (ldconfig lives in /sbin, which isn't on a normal user's PATH on Debian.)
