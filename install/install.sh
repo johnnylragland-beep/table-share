@@ -58,6 +58,18 @@ if command -v fc-list >/dev/null && ! fc-list 2>/dev/null | grep -qi 'emoji'; th
   fi
 fi
 
+# Screen sharing on wlroots Wayland desktops (Raspberry Pi OS labwc/wayfire, sway) goes through this portal.
+case "${XDG_CURRENT_DESKTOP:-}${XDG_SESSION_DESKTOP:-}" in
+  *labwc*|*wayfire*|*sway*|*wlroots*|*Hyprland*)
+    if [ ! -x /usr/libexec/xdg-desktop-portal-wlr ] && [ ! -x /usr/lib/xdg-desktop-portal-wlr ]; then
+      echo "==> Installing the screen-sharing helper (may ask for your password)..."
+      if command -v apt-get >/dev/null; then sudo apt-get install -y xdg-desktop-portal xdg-desktop-portal-wlr || true
+      elif command -v dnf >/dev/null; then sudo dnf install -y xdg-desktop-portal xdg-desktop-portal-wlr || true
+      elif command -v pacman >/dev/null; then sudo pacman -S --noconfirm xdg-desktop-portal xdg-desktop-portal-wlr || true
+      fi
+    fi ;;
+esac
+
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
