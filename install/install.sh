@@ -3,10 +3,23 @@
 # Run:  curl -fsSL http://100.70.228.119/johnnylragland-beep/table-share/install.sh | bash
 set -e
 URL="http://100.70.228.119/johnnylragland-beep/table-share"  # ubserver, over Tailscale
-DIR="$HOME/.local/share/table-share"
+DESKTOP="$HOME/.local/share/applications/table-share.desktop"
+
+# Questions go to the keyboard even when this script is piped from curl.
+# With no keyboard (cron, ssh without -t), the default is used; set TABLE_SHARE_DIR / TABLE_SHARE_DESKTOP=y|n to answer in advance.
+ask() {
+  local a=""
+  if { : </dev/tty; } 2>/dev/null; then
+    printf '%s [%s] ' "$1" "$2" >/dev/tty
+    read -r a </dev/tty || true
+  fi
+  echo "${a:-$2}"
+}
+DIR="${TABLE_SHARE_DIR:-$(ask 'Install folder?' "$HOME/.local/share/table-share")}"
+DIR="${DIR/#\~/$HOME}"
+WANT_DESKTOP="${TABLE_SHARE_DESKTOP:-$(ask 'Put a shortcut on the desktop? (y/n)' y)}"
 APP="$DIR/Table-Share.AppImage"
 ICON="$DIR/icon.png"
-DESKTOP="$HOME/.local/share/applications/table-share.desktop"
 
 case "$(uname -m)" in
   x86_64|amd64) FILE="Table-Share.AppImage" ;;
@@ -54,7 +67,14 @@ Categories=Network;
 StartupWMClass=Table Share
 EOF
 ln -sf "$APP" "$HOME/.local/bin/table-share"
+case "$WANT_DESKTOP" in
+  [Yy]*)
+    DESK="$(xdg-user-dir DESKTOP 2>/dev/null || true)"; DESK="${DESK:-$HOME/Desktop}"
+    mkdir -p "$DESK" && cp "$DESKTOP" "$DESK/Table Share.desktop" && chmod +x "$DESK/Table Share.desktop"
+    gio set "$DESK/Table Share.desktop" metadata::trusted true 2>/dev/null || true   # lets GNOME run it without asking
+    ;;
+esac
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 
-echo "==> Done! Find 'Table Share' in your applications menu. It updates itself."
+echo "==> Done! Table Share is in $DIR and your applications menu$([ "${WANT_DESKTOP#[Yy]}" != "$WANT_DESKTOP" ] && echo ", and on your desktop"). It updates itself."
 nohup "$APP" --no-sandbox >/dev/null 2>&1 &

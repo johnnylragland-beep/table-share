@@ -7,6 +7,11 @@ const { execFile } = require('child_process');
 const { Peer } = require('./peer');
 const tailscale = require('./tailscale');
 const UPDATE_URL = 'http://100.70.228.119/johnnylragland-beep/table-share/'; // ubserver, over Tailscale
+const FEEDS = {
+  ubserver: { provider: 'generic', url: UPDATE_URL },
+  github: { provider: 'github', owner: 'johnnylragland-beep', repo: 'table-share' },
+};
+let applyFeed = () => {}; // set by setupUpdater once the updater exists
 
 // Let WebRTC use real Tailscale IPs instead of hiding them behind mDNS names.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
@@ -186,8 +191,9 @@ function setupUpdater() {
   if (process.platform === 'linux' && !process.env.APPIMAGE) return;
   let autoUpdater;
   try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
-  // Releases are still built on GitHub; ubserver copies each one and serves it over Tailscale.
-  autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL });
+  // Releases are built on GitHub; ubserver copies each one. Settings picks which one to check.
+  applyFeed = () => autoUpdater.setFeedURL(FEEDS[settings.updateSource] || FEEDS.ubserver);
+  applyFeed();
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   const set = s => { updateInfo = s; toUI('update', s); };
@@ -258,6 +264,7 @@ function setupIPC() {
     if (prev.name !== settings.name || prev.avatar !== settings.avatar) peer.sendProfile();
     if (prev.peer !== settings.peer) peer.setTarget(settings.peer, { dial: !peer.paused });
     if (prev.autostart !== settings.autostart) applyAutostart();
+    if (prev.updateSource !== settings.updateSource) applyFeed();
     return settings;
   });
   ipcMain.handle('connect', (_e, addr) => {

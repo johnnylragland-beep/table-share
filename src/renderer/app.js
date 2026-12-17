@@ -918,6 +918,7 @@ async function openSettings() {
   $('#sAutostart').checked = !!s.autostart;
   $('#sAutoConnect').checked = !!s.autoConnect;
   $('#sSounds').checked = s.sounds !== false;
+  $('#sSource').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === (s.updateSource || 'ubserver')));
   $('#verText').textContent = 'v' + S.version;
   renderTokens($('#sTokens'), s.avatar, t => saveSettings({ avatar: t }));
   openModal('settingsModal');
@@ -959,6 +960,12 @@ $('#btnFirewallLater').onclick = () => { localStorage.fwLater = '1'; $('#firewal
 $('#btnClearChat').onclick = async () => { await api.invoke('clear-chat'); chatEmpty(); };
 $('#btnClearTable').onclick = () => { const t = curT(); if (!t) return; t.table.clear({ broadcast: true }); t.groups.clear(); toast('Table cleared. Your files are still in the Received folder.', { timeout: 3500 }); };
 $('#btnLeave').onclick = async () => { await api.invoke('leave'); closeModal('settingsModal'); };
+$('#sSource').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $('#sSource').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  await saveSettings({ updateSource: b.dataset.v });
+  $('#updState').textContent = 'Checking…'; api.invoke('update-check');
+};
 $('#btnCheck').onclick = () => { $('#updState').textContent = 'Checking…'; api.invoke('update-check'); };
 
 // ---------- updates ----------
