@@ -6,10 +6,10 @@ A simple app for two people to connect over **Tailscale** (or a plain IP address
 
 [Tailscale](https://tailscale.com/download) on both computers is the easiest way to connect (same account, or devices shared both ways). You can also connect by IP address on the same home network, or over the internet with port forwarding.
 
-**Windows**: download and run [Table-Share-Setup.exe](http://100.70.228.119/johnnylragland-beep/table-share/Table-Share-Setup.exe), or paste this into PowerShell:
+**Windows**: download and run [Table-Share-Setup.exe](https://github.com/johnnylragland-beep/table-share/releases/latest/download/Table-Share-Setup.exe), or paste this into PowerShell:
 
 ```powershell
-irm http://100.70.228.119/johnnylragland-beep/table-share/install.ps1 | iex
+irm https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/install/install.ps1 | iex
 ```
 
 Windows may show a "Windows protected your PC" warning because the app isn't code-signed. Click **More info → Run anyway**.
@@ -17,7 +17,7 @@ Windows may show a "Windows protected your PC" warning because the app isn't cod
 **Linux** (Ubuntu, Mint, Debian, Fedora, Arch, Raspberry Pi 4/5 with 64-bit OS...): paste this into a terminal:
 
 ```bash
-curl -fsSL http://100.70.228.119/johnnylragland-beep/table-share/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/install/install.sh | bash
 ```
 
 ## First run

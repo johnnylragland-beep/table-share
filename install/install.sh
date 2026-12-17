@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Table Share installer for Linux.
-# Run:  curl -fsSL http://100.70.228.119/johnnylragland-beep/table-share/install.sh | bash
+# Run:  curl -fsSL https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/install/install.sh | bash
 set -e
 URL="http://100.70.228.119/johnnylragland-beep/table-share"  # ubserver, over Tailscale
+GH="https://github.com/johnnylragland-beep/table-share/releases/latest/download"  # fallback when ubserver can't be reached
+# Try ubserver for 5 seconds, then GitHub.
+fetch() { curl -fL --connect-timeout 5 --progress-bar "$URL/$1" -o "$2" || { echo "   ubserver not reachable, using GitHub..."; curl -fL --progress-bar "$GH/$1" -o "$2"; }; }
 DESKTOP="$HOME/.local/share/applications/table-share.desktop"
 
 # Questions go to the keyboard even when this script is piped from curl.
@@ -29,10 +32,10 @@ esac
 
 echo "==> Downloading Table Share..."
 mkdir -p "$DIR" "$(dirname "$DESKTOP")" "$HOME/.local/bin"
-curl -fL --progress-bar "$URL/$FILE" -o "$APP.tmp"
+fetch "$FILE" "$APP.tmp"
 mv "$APP.tmp" "$APP"
 chmod +x "$APP"
-curl -fsSL "$URL/icon.png" -o "$ICON" || true
+curl -fsSL --connect-timeout 5 "$URL/icon.png" -o "$ICON" || curl -fsSL "https://raw.githubusercontent.com/johnnylragland-beep/table-share/main/build/icon.png" -o "$ICON" || true
 
 # AppImages need FUSE 2; newer Ubuntu/Debian/Mint ship without it.
 # (ldconfig lives in /sbin, which isn't on a normal user's PATH on Debian.)
