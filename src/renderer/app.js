@@ -1,7 +1,7 @@
 /* Table Share: renderer */
 const $ = s => document.querySelector(s);
 // window.api is provided by preload.js
-const TOKENS = ['🙂', '😎', '🤓', '🧔', '👨‍🦳', '👴', '🐻', '🦊', '🦉', '🐕', '🎣', '🛠️', '☕', '🎸', '🚀', '🌻'];
+const TOKENS = ['🙂', '😎', '🤓', '🧔', '👨‍🦳', '👴', '🐻', '🦊', '🦉', '🐕', '🎣', '🛠️', '☕', '🎸', '🚀', '🌻', '🫏', '🍓', '🐧', '💻'];
 const BLUE = '#5b8cff', AMBER = '#f5a524';
 
 const S = {
@@ -700,6 +700,15 @@ async function openSourcePicker() {
     return;
   }
   list.sort((a, b) => b.screen - a.screen);
+  const screens = list.filter(x => x.screen && x.display);
+  if (screens.length > 1) {
+    const f = document.createElement('button');
+    f.className = 'source';
+    f.innerHTML = '<div class="thumb follow">🖱️</div><div class="sname">🖥️ <span>Follow my mouse</span></div>';
+    f.title = 'Shows whichever monitor your mouse is on';
+    f.onclick = () => beginFollow(screens);
+    box.appendChild(f);
+  }
   let n = 0;
   for (const s of list) {
     const b = document.createElement('button');
@@ -738,9 +747,50 @@ async function beginShare(pick) {
   }
 }
 
+// Share every monitor but send only the one the mouse is on (main process says when it moves).
+async function beginFollow(screens) {
+  closeModal('sourceModal');
+  const audio = S.platform === 'win32' && $('#shareAudio').checked;
+  const caps = [];
+  try {
+    for (const [i, s] of screens.entries()) {
+      const stream = await capture({ id: s.id, name: 'Screen', audio: audio && i === 0 }); // sound comes from the first capture only
+      stream.getVideoTracks().forEach(t => { t.contentHint = 'detail'; t.onended = () => stopShare(); });
+      caps.push({ display: s.display, stream });
+    }
+  } catch (e) {
+    caps.forEach(c => c.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }));
+    toast('Couldn\'t start sharing: ' + (e.message || e), { kind: 'error' });
+    return;
+  }
+  if (S.share) stopShare(true);
+  const first = (await api.invoke('cursor-now')) || caps[0].display;
+  const cur = caps.find(c => c.display === first) || caps[0];
+  const out = new MediaStream([cur.stream.getVideoTracks()[0], ...caps[0].stream.getAudioTracks()]);
+  S.share = { stream: out, name: 'Follow my mouse', caps, active: cur };
+  for (const p of S.state.peers || []) linkFor(p.id).share(out, S.share.name).catch(() => {});
+  await api.invoke('follow-start');
+  renderMat();
+}
+api.on('cursor-display', id => {
+  const sh = S.share;
+  if (!sh || !sh.caps) return;
+  const next = sh.caps.find(c => c.display === id);
+  if (!next || next === sh.active) return;
+  const track = next.stream.getVideoTracks()[0];
+  sh.stream.removeTrack(sh.active.stream.getVideoTracks()[0]);
+  sh.stream.addTrack(track);
+  sh.active = next;
+  for (const l of S.links.values()) l.replaceVideo(track).catch(() => {});
+});
+
 // silent: swapping to another screen, so partners don't see a "stopped".
 function stopShare(silent) {
   if (!S.share) return;
+  if (S.share.caps) {
+    api.invoke('follow-stop');
+    S.share.caps.forEach(c => c.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }));
+  }
   S.share.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
   S.share = null;
   for (const l of S.links.values()) l.unshare(silent);

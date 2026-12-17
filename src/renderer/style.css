@@ -343,6 +343,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .source { padding: 8px; border-radius: 12px; text-align: left; background: var(--panel-2); border: 1px solid var(--line); transition: border-color .15s; }
 .source:hover { border-color: var(--accent); }
 .source img.thumb, .source div.thumb { width: 100%; aspect-ratio: 16/10; object-fit: contain; background: #000; border-radius: 8px; display: block; }
+.source .thumb.follow { display: grid; place-items: center; font-size: 44px; }
 .source .sname { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source .sname img { width: 16px; height: 16px; }
 

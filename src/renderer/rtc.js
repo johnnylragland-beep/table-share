@@ -63,6 +63,12 @@ class ScreenLink {
     }
   }
 
+  // Swap the video being sent without renegotiating ("follow my mouse" moves between monitors).
+  replaceVideo(track) {
+    const s = this.sendPC && this.sendPC.getSenders().find(x => x.track && x.track.kind === 'video');
+    return s ? s.replaceTrack(track) : Promise.resolve();
+  }
+
   // Stop sending to this partner (the capture itself is stopped by the caller).
   unshare(silent) {
     this.localStream = null;

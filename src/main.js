@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Notification, dialog, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -34,6 +34,7 @@ let settings = {};
 let chat = [];
 let tables = {}; // partner id -> { items, removed }
 let pendingSource = null;
+let followTimer = null;
 const requests = new Map(); // partner id -> connection request waiting for Allow/Cancel
 let updateInfo = { state: 'idle' };
 
@@ -312,12 +313,25 @@ function setupIPC() {
     const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 400, height: 250 }, fetchWindowIcons: true });
     return list.filter(s => s.name !== 'Table Share' && !s.name.startsWith('Table Share (')).map(s => ({
       // Wayland (PipeWire) hands back one unnamed source: what the system picker chose.
-      id: s.id, name: s.name.trim() || 'Entire screen', screen: s.id.startsWith('screen') || !s.name.trim(),
+      id: s.id, display: s.display_id || '', name: s.name.trim() || 'Entire screen', screen: s.id.startsWith('screen') || !s.name.trim(),
       thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
       icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
     }));
   });
   ipcMain.handle('pick-source', (_e, pick) => { pendingSource = pick; });
+  // "Follow my mouse": tell the window whenever the cursor settles on a different monitor.
+  // Polled here (not in the window) because a minimized window's timers are throttled.
+  ipcMain.handle('follow-start', () => {
+    clearInterval(followTimer);
+    let shown = '', seen = '', count = 0;
+    followTimer = setInterval(() => {
+      const id = String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id);
+      count = id === seen ? count + 1 : 1; seen = id;
+      if (count >= 2 && id !== shown) { shown = id; toUI('cursor-display', id); } // 2 ticks: ignore a quick flick across
+    }, 250);
+  });
+  ipcMain.handle('cursor-now', () => String(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id));
+  ipcMain.handle('follow-stop', () => { clearInterval(followTimer); followTimer = null; });
   ipcMain.handle('tailscale', async () => {
     const st = await tailscale.status();
     await Promise.all(st.peers.filter(p => p.online).map(async p => {
